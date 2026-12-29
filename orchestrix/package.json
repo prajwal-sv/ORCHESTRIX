@@ -32,7 +32,17 @@
           "name": "ORCHESTRIX Chat"
         }
       ]
-    }
+    },
+    "commands": [
+      {
+        "command": "orchestrix.checkHealth",
+        "title": "ORCHESTRIX: Check Backend Connection"
+      },
+      {
+        "command": "orchestrix.startTask",
+        "title": "ORCHESTRIX: Start New Task"
+      }
+    ]
   },
   "scripts": {
     "vscode:prepublish": "npm run compile",
