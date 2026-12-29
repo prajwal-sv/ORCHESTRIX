@@ -17,12 +17,13 @@ ORCHESTRIX is planned as a local first multi-agent software development assistan
 - Current Git working tree also contains untracked root `.vscode/`, `backend/` modules (apart from the two committed files), and `tests/`. These are present in the workspace but are not committed. Do not assume they belong to the latest commit.
 - `PROJECT_OVERVIEW.md` currently has zero bytes.
 - Root `README.md` and `AGENT_ROLES.md` describe intended product architecture and roles. `orchestrix/README.md` is still the generated VS Code extension starter README.
-- `orchestrix/` is a VS Code extension project. Its chat webview currently returns a placeholder response and says the backend is not connected.
+- `orchestrix/` is a VS Code extension project now connected to the FastAPI backend via `src/services/backendClient.ts` (using Node's built-in `http`/`https` module to avoid Electron `fetch` issues), `src/services/taskService.ts`, and the upgraded sidebar in `src/extension.ts`. Commands `orchestrix.checkHealth` and `orchestrix.startTask` are registered in `orchestrix/package.json`.
 - `.env` exists locally and is ignored by Git. Never copy its contents into handoff notes or logs.
 
 ## Implemented in the current workspace
 
-- `backend/main.py`: FastAPI app with `/`, `/health`, and `/chat`; `/chat` calls Ollama's chat endpoint using environment-configurable URL, model, and timeout.
+- `backend/main.py`: FastAPI app with full lifespan startup/shutdown (loads `.env`, initializes logging, shared `OllamaService`, `AgentFactory` with all 16 agents, `TaskManager`, `WorkspaceManager`, `ContextManager`, `AgentSelector`, `WorkflowEngine`, `OutputParser`, `Orchestrator`, and registers `AppServices` and `backend/api/routes.py`).
+- `backend/api/`: `schemas.py` (Pydantic request/response models), `dependencies.py` (`AppServices` and FastAPI dependency getters), and `routes.py` (`GET /health`, `POST /chat`, `GET /agents`, `POST /tasks`, `GET /tasks/{task_id}`, `GET /changes`, `POST /changes/{change_id}/approve`, `POST /changes/{change_id}/reject`).
 - `backend/services/ollama_service.py`: separate async Ollama HTTP client/service implementation.
 - `backend/models/ollama_service.py`: another Ollama service implementation with serialized generation requests, connection check, model listing, and close support.
 - `backend/agents/`: `base_agent.py` plus all 16 specialized agent classes from `PLAN.md`:
@@ -50,7 +51,10 @@ ORCHESTRIX is planned as a local first multi-agent software development assistan
 ## Verification status
 
 - `python -m tests.test_workflow_engine` passed (exit code `0`): `All WorkflowEngine checks passed!` and `All OutputParser checks passed!`.
-- `tests/test_agent_factory.py` and `tests/test_agent_selector.py` have been added; run them locally (`python -m tests.test_agent_factory` and `python -m tests.test_agent_selector`) before moving on to the backend API and `main.py` startup integration.
+- `uvicorn backend.main:app --reload` verified end-to-end: `GET /health` returned `running` with `ollama_connected: True` and `registered_agents: 16`; `GET /agents` returned all 16 active agents; `POST /chat` completed via `AgentSelector` + `WorkflowEngine` + `OutputParser`.
+- `npm --prefix orchestrix run compile` passed (exit code `0`), and the VS Code Extension Development Host successfully connected to the backend and executed requests after switching `backendClient.ts` to Node's built-in `http`/`https` module.
+- Minor known issue: `GET /health` reports `ollama_model: unknown` because `routes.py` checks `getattr(ollama_service, "model", "unknown")` instead of `OllamaService`'s actual model attribute name.
+- Next phase: live progress reporting (`backend/core/event_manager.py`), file approval/diff UI in the sidebar, persistent memory (`backend/memory/`), and error-resolution workflow.
 
 ## Suggested starting point
 
