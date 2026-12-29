@@ -30,7 +30,8 @@ class OllamaService:
 
         if self._client is None:
             self._client = httpx.AsyncClient(
-                timeout=httpx.Timeout(self.timeout)
+                timeout=httpx.Timeout(self.timeout),
+                trust_env=False,
             )
 
     async def generate_response(self, prompt: str) -> str:
