@@ -29,7 +29,12 @@ ORCHESTRIX is planned as a local first multi-agent software development assistan
   - Previously present (8): project manager, requirement analyst, system architect, planning, backend developer, frontend developer, testing, and code reviewer agents.
   - Added in latest session (8): `ui_ux_designer_agent.py` (`UIUXDesignerAgent`), `api_specialist_agent.py` (`APISpecialistAgent`), `database_engineer_agent.py` (`DatabaseEngineerAgent`), `security_engineer_agent.py` (`SecurityEngineerAgent`), `devops_engineer_agent.py` (`DevOpsEngineerAgent`), `documentation_specialist_agent.py` (`DocumentationSpecialistAgent`), `error_finder_agent.py` (`ErrorFinderAgent`), and `error_resolver_agent.py` (`ErrorResolverAgent`).
   - All 8 new agents match the existing `BaseAgent` subclass pattern (`__init__(self, ollama_service=None)` + `async def execute(self, task: str)` checking `ollama_service`, calling `build_prompt(task)`, and returning `await self.ollama_service.generate_response(prompt)`).
-- `backend/core/`: agent registry, task state manager, context builder, and orchestrator.
+- `backend/core/`: `agent_registry.py`, `agent_factory.py`, `agent_selector.py`, `workflow_engine.py`, `output_parser.py`, `task_manager.py`, `context_manager.py`, and `orchestrator.py`.
+  - `agent_factory.py` (`AgentFactory`) instantiates all 16 agents from `AGENT_CLASSES` with a shared `ollama_service` (`Any = None`) and registers them via `AgentRegistry.register_agent()`.
+  - `agent_selector.py` (`AgentSelector`) selects the minimum set of active agents for a request using `ROLE_KEYWORDS` and returns them in `AGENT_EXECUTION_ORDER` (fallback: `project_manager`).
+  - `workflow_engine.py` (`WorkflowEngine`) executes sequential dependency-ordered stages with retry limits, critical failure skipping, cancellation, and execution reports.
+  - `output_parser.py` (`OutputParser`) safely parses fenced code blocks, file headers (including extensionless `File:` paths), and JSON structures while rejecting unsafe paths (`..`, absolute paths, null bytes).
+  - `orchestrator.py` (`Orchestrator`) integrates `AgentSelector`, `WorkflowEngine`, and `OutputParser` in `execute_request()`, adding execution IDs, parent task tracking, timeouts, cancellation, duplicate-execution protection, and parsed output collection. Existing `execute_task()` and workspace methods remain compatible.
 - `backend/workspace/`: workspace file reads and proposed changes with approval/rejection, path/content checks, and conflict detection before apply.
 - `tests/`: test files for core/workspace behavior and Ollama service. Their presence does not mean they have been run in this review.
 
@@ -44,7 +49,8 @@ ORCHESTRIX is planned as a local first multi-agent software development assistan
 
 ## Verification status
 
-No tests or build commands were run during this handoff review. During the latest session, running `python` to verify imports of the 8 newly added agents failed because `python.exe` could not be accessed by the sandbox environment. The next agent should verify imports locally and run the appropriate checks after confirming dependencies and intended changes.
+- `python -m tests.test_workflow_engine` passed (exit code `0`): `All WorkflowEngine checks passed!` and `All OutputParser checks passed!`.
+- `tests/test_agent_factory.py` and `tests/test_agent_selector.py` have been added; run them locally (`python -m tests.test_agent_factory` and `python -m tests.test_agent_selector`) before moving on to the backend API and `main.py` startup integration.
 
 ## Suggested starting point
 
