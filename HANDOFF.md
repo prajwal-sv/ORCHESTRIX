@@ -25,7 +25,10 @@ ORCHESTRIX is planned as a local first multi-agent software development assistan
 - `backend/main.py`: FastAPI app with `/`, `/health`, and `/chat`; `/chat` calls Ollama's chat endpoint using environment-configurable URL, model, and timeout.
 - `backend/services/ollama_service.py`: separate async Ollama HTTP client/service implementation.
 - `backend/models/ollama_service.py`: another Ollama service implementation with serialized generation requests, connection check, model listing, and close support.
-- `backend/agents/`: base agent plus project manager, requirements analyst, architect, planner, backend/frontend developer, code reviewer, and testing agent classes.
+- `backend/agents/`: `base_agent.py` plus all 16 specialized agent classes from `PLAN.md`:
+  - Previously present (8): project manager, requirement analyst, system architect, planning, backend developer, frontend developer, testing, and code reviewer agents.
+  - Added in latest session (8): `ui_ux_designer_agent.py` (`UIUXDesignerAgent`), `api_specialist_agent.py` (`APISpecialistAgent`), `database_engineer_agent.py` (`DatabaseEngineerAgent`), `security_engineer_agent.py` (`SecurityEngineerAgent`), `devops_engineer_agent.py` (`DevOpsEngineerAgent`), `documentation_specialist_agent.py` (`DocumentationSpecialistAgent`), `error_finder_agent.py` (`ErrorFinderAgent`), and `error_resolver_agent.py` (`ErrorResolverAgent`).
+  - All 8 new agents match the existing `BaseAgent` subclass pattern (`__init__(self, ollama_service=None)` + `async def execute(self, task: str)` checking `ollama_service`, calling `build_prompt(task)`, and returning `await self.ollama_service.generate_response(prompt)`).
 - `backend/core/`: agent registry, task state manager, context builder, and orchestrator.
 - `backend/workspace/`: workspace file reads and proposed changes with approval/rejection, path/content checks, and conflict detection before apply.
 - `tests/`: test files for core/workspace behavior and Ollama service. Their presence does not mean they have been run in this review.
@@ -41,7 +44,7 @@ ORCHESTRIX is planned as a local first multi-agent software development assistan
 
 ## Verification status
 
-No tests or build commands were run during this handoff review. The next agent should inspect the tests and run the appropriate checks after confirming dependencies and intended changes.
+No tests or build commands were run during this handoff review. During the latest session, running `python` to verify imports of the 8 newly added agents failed because `python.exe` could not be accessed by the sandbox environment. The next agent should verify imports locally and run the appropriate checks after confirming dependencies and intended changes.
 
 ## Suggested starting point
 
