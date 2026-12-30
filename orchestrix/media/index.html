@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta
+        http-equiv="Content-Security-Policy"
+        content="default-src 'none'; style-src {{cspSource}}; script-src 'nonce-{{nonce}}'; img-src {{cspSource}};"
+    >
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ORCHESTRIX</title>
+    <link rel="stylesheet" href="{{styleUri}}">
+</head>
+<body>
+    <header class="app-header" role="banner">
+        <div class="brand">
+            <span class="brand-name">ORCHESTRIX</span>
+            <span class="brand-tagline">Multi-Agent Workspace</span>
+        </div>
+        <span id="connBadge" class="conn-badge offline" role="status" aria-live="polite">
+            Checking...
+        </span>
+    </header>
+
+    <nav class="toolbar" aria-label="ORCHESTRIX controls">
+        <button id="refreshBtn" type="button" class="tool-btn" title="Check backend connection" aria-label="Check backend connection">
+            Refresh
+        </button>
+        <button id="agentsBtn" type="button" class="tool-btn" title="Refresh registered agents" aria-label="Refresh registered agents">
+            Agents
+        </button>
+        <button id="clearBtn" type="button" class="tool-btn" title="Clear conversation" aria-label="Clear conversation">
+            Clear
+        </button>
+    </nav>
+
+    <section id="statusSection" class="status-section" aria-label="Backend status">
+        <div id="statusBar" class="status-bar">Connecting to backend...</div>
+        <div id="progressBar" class="progress-bar" aria-live="polite">
+            <span id="loadingSpinner" class="spinner hidden" aria-hidden="true"></span>
+            <span id="progressText">Ready</span>
+        </div>
+    </section>
+
+    <section id="agentActivity" class="agent-activity hidden" aria-label="Available agents">
+        <div class="section-label">Agent Activity</div>
+        <div id="agentChips" class="agent-chips"></div>
+    </section>
+
+    <section id="agentDetails" class="agent-details hidden" aria-label="Agent details"></section>
+
+    <div id="errorBanner" class="error-banner hidden" role="alert"></div>
+
+    <main id="messages" class="messages" role="log" aria-live="polite" aria-label="Conversation history" aria-relevant="additions">
+        <article class="message assistant">
+            <div class="message-label">ORCHESTRIX</div>
+            <div class="message-body">Hello! Send a request and I will coordinate the right specialist agents.</div>
+        </article>
+    </main>
+
+    <footer class="composer">
+        <form id="chatForm" novalidate>
+            <label for="userInput" class="sr-only">Message for ORCHESTRIX</label>
+            <textarea
+                id="userInput"
+                placeholder="Tell ORCHESTRIX what you want to build..."
+                rows="3"
+                aria-label="Message input"
+                aria-describedby="keyboardHint"
+            ></textarea>
+            <div id="keyboardHint" class="input-hint">Press Ctrl+Enter (Cmd+Enter on macOS) to send.</div>
+            <div class="composer-actions">
+                <button id="sendBtn" type="submit" class="btn-primary">Send</button>
+                <button id="cancelBtn" type="button" class="btn-secondary" disabled>Cancel</button>
+            </div>
+        </form>
+    </footer>
+
+    <script nonce="{{nonce}}" src="{{agentDetailsUri}}"></script>
+    <script nonce="{{nonce}}" src="{{scriptUri}}"></script>
+</body>
+</html>

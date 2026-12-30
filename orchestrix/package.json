@@ -1,9 +1,15 @@
-
 {
   "name": "orchestrix",
   "displayName": "ORCHESTRIX",
+  "publisher": "orchestrix-local",
   "description": "Local-first multi-agent AI coding assistant",
   "version": "0.0.1",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/prajwal-sv/ORCHESTRIX.git",
+    "directory": "orchestrix"
+  },
   "engines": {
     "vscode": "^1.150.0"
   },
@@ -20,7 +26,7 @@
         {
           "id": "orchestrix",
           "title": "ORCHESTRIX",
-          "icon": "media/orchestrix.svg"
+          "icon": "media/image.png"
         }
       ]
     },
@@ -35,32 +41,86 @@
     },
     "commands": [
       {
-        "command": "orchestrix.checkHealth",
-        "title": "ORCHESTRIX: Check Backend Connection"
+        "command": "orchestrix.openChat",
+        "title": "ORCHESTRIX: Open Chat"
       },
       {
         "command": "orchestrix.startTask",
         "title": "ORCHESTRIX: Start New Task"
+      },
+      {
+        "command": "orchestrix.checkHealth",
+        "title": "ORCHESTRIX: Check Backend Connection"
+      },
+      {
+        "command": "orchestrix.refreshAgents",
+        "title": "ORCHESTRIX: Refresh Agents"
+      },
+      {
+        "command": "orchestrix.clearConversation",
+        "title": "ORCHESTRIX: Clear Conversation"
+      },
+      {
+        "command": "orchestrix.cancelTask",
+        "title": "ORCHESTRIX: Cancel Active Task"
+      },
+      {
+        "command": "orchestrix.openSettings",
+        "title": "ORCHESTRIX: Open Settings"
       }
-    ]
+    ],
+    "keybindings": [
+      {
+        "command": "orchestrix.openChat",
+        "key": "ctrl+alt+o",
+        "mac": "cmd+alt+o"
+      },
+      {
+        "command": "orchestrix.startTask",
+        "key": "ctrl+alt+n",
+        "mac": "cmd+alt+n"
+      }
+    ],
+    "configuration": {
+      "title": "ORCHESTRIX",
+      "properties": {
+        "orchestrix.backendUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:8000",
+          "description": "Base URL for the ORCHESTRIX FastAPI backend."
+        },
+        "orchestrix.requestTimeoutMs": {
+          "type": "number",
+          "default": 120000,
+          "minimum": 5000,
+          "description": "Request timeout in milliseconds for backend API calls."
+        }
+      }
+    }
   },
   "scripts": {
-    "vscode:prepublish": "npm run compile",
+    "vscode:prepublish": "npm run build",
     "compile": "tsc -p ./",
+    "compile:dev": "tsc -p ./",
+    "compile:prod": "tsc -p ./ --sourceMap false",
     "watch": "tsc -watch -p ./",
+    "clean": "node -e \"require('fs').rmSync('out', { recursive: true, force: true })\"",
+    "build": "npm run clean && npm run compile:prod",
     "pretest": "npm run compile && npm run lint",
     "lint": "eslint src",
-    "test": "vscode-test"
+    "test": "vscode-test",
+    "package": "vsce package"
   },
   "devDependencies": {
-    "@types/vscode": "^1.150.0",
     "@types/mocha": "^10.0.10",
     "@types/node": "24.x",
-    "typescript-eslint": "^8.61.1",
+    "@types/vscode": "^1.150.0",
+    "@vscode/test-cli": "^0.0.15",
+    "@vscode/test-electron": "^3.0.0",
+    "@vscode/vsce": "^4.1.1",
     "eslint": "^10.5.0",
     "typescript": "^6.0.3",
-    "@vscode/test-cli": "^0.0.15",
-    "@vscode/test-electron": "^3.0.0"
+    "typescript-eslint": "^8.61.1"
   },
   "overrides": {
     "diff": "^8.0.4",
