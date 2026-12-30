@@ -1,105 +1,82 @@
 # ORCHESTRIX Handoff
 
-Updated: 2026-12-29
+Updated: 2026-12-30
 
 ## Project
 
-ORCHESTRIX is a local-first, multi-agent development assistant. Its Python FastAPI backend coordinates specialist agents through a shared Ollama model. A VS Code extension provides the chat sidebar and calls the backend over HTTP.
+ORCHESTRIX is a local-first, multi-agent development assistant. A Python FastAPI backend coordinates specialist agents through a shared Ollama model. A VS Code extension provides a chat sidebar and calls the backend over HTTP.
 
-## Architecture
+## Current repository state
 
-- `backend/main.py` initializes the FastAPI application and shared services.
-- `backend/api/` defines request/response schemas, dependency injection, and routes.
-- `backend/agents/` contains 16 specialist agent implementations built on `BaseAgent`.
-- `backend/core/` contains the registry/factory, keyword agent selector, sequential workflow engine, task/context managers, output parser, and orchestrator.
-- `backend/models/ollama_service.py` is the Ollama service used by `backend/main.py`. A second implementation exists under `backend/services/ollama_service.py`; decide whether to consolidate them.
-- `backend/workspace/` validates and tracks proposed file changes. Changes require approval before `apply_change`; the HTTP API currently has list/approve/reject routes but no apply route.
-- `orchestrix/src/` contains the VS Code extension entry point, commands, providers, typed API models, and backend-facing services.
-- `orchestrix/media/` contains the webview UI and plain JavaScript components. The webview uses a nonce-based CSP and renders backend/model text with `textContent`.
-- `tests/` contains Python backend tests. `orchestrix/src/test/` contains the VS Code extension test suite.
+- Branch `main` is synced with `origin/main` at `8c1def0` (`Prepare ORCHESTRIX extension packaging`).
+- At the previous state review, the working tree was clean. The current uncommitted extension improvements are listed below.
+- The latest work is committed: backend services and API, VS Code backend integration and sidebar UI, tests, project handoff/docs, and extension packaging metadata/license.
+- The extension package is configured as `orchestrix` version `0.0.1`, publisher `orchestrix-local`; this publisher is a local placeholder and must be changed to an owned Marketplace publisher before publishing.
+- `PROJECT_OVERVIEW.md` is still empty. `.env` exists locally and is ignored; do not expose or commit its contents.
 
-## Request flow
+## Architecture and request flow
 
-1. The user submits a request in the extension sidebar.
-2. `ChatService` sends it to `POST /chat` using `BackendClient`.
-3. The FastAPI route calls `Orchestrator.execute_request()`.
-4. `AgentSelector` selects active agents using keyword rules.
-5. `WorkflowEngine` runs selected agents sequentially; each uses the shared Ollama service.
-6. `OutputParser` normalizes agent output. It does not write files or execute commands.
-7. The orchestrator returns agent results and a workflow report to the sidebar.
+1. The extension sidebar submits a message through `ChatService` and `BackendClient`.
+2. FastAPI routes in `backend/api/routes.py` handle `/chat`, `/health`, `/agents`, task status/create, workflow progress/cancel, and file-change list/approve/reject/apply requests.
+3. The chat route calls `Orchestrator.execute_request()`.
+4. `AgentSelector` uses keyword rules to choose active agents.
+5. `WorkflowEngine` executes selected agents sequentially using the shared Ollama service.
+6. `OutputParser` normalizes outputs; it does not write files or run commands.
+7. The backend returns agent results and a workflow report to the extension.
 
-## Current extension status
+Main areas:
 
-- Sidebar chat, connection status, agent loading, cancellation, and commands are implemented.
-- Agent chips use backend agent metadata. The agent details panel shows available metadata and the latest response/task details when returned by the backend.
-- Unit tests cover backend client, task, agent, chat, conversation, settings, storage, and workspace services.
-- Mocked integration and reliability tests cover connection, tasks, agents, proposals, diagnostics, timeout, large responses, and webview validation/security.
-- The tree provider and terminal service exist, but broader workspace browsing and a full file-change review/apply UI are not complete.
-- Test placeholder files for absent diff and file-change UI were removed.
+- `backend/agents/`: 16 specialist agents based on `BaseAgent`.
+- `backend/core/`: registry, factory, selector, workflow engine, task/context managers, output parser, orchestrator.
+- `backend/api/`: FastAPI schemas, dependencies, and routes.
+- `backend/workspace/`: path/content validation and proposal/approval/rejection/apply state handling.
+- `orchestrix/src/`: extension entry point, providers, commands, API types, and backend-facing services.
+- `orchestrix/media/`: chat sidebar and workflow/agent/progress UI.
+- `tests/`: Python backend tests; `orchestrix/src/test/`: extension unit, integration, UI, and reliability tests.
+
+## Recent repository progress
+
+- `8c1def0 Prepare ORCHESTRIX extension packaging`: packaging ignore rules and extension license.
+- `5071af7 Build ORCHESTRIX sidebar experience`: webview panels, sidebar provider, commands, and extension wiring.
+- `c228e11 Add ORCHESTRIX backend and workspace services`: client and extension service layer.
+- Earlier commits in the current history added FastAPI API schemas/routes/startup, end-to-end chat wiring, and extension tests.
+
+## Current uncommitted extension improvements
+
+- `ConversationService` is wired into the sidebar and stores conversation content in VS Code workspace state; chat context includes recent turns.
+- Workflow progress has a backend snapshot endpoint and a polling UI. Cancellation now reaches the orchestrator, cancels the active agent task, and handles cancellation arriving just before workflow startup.
+- File changes can be reviewed in a VS Code diff, approved/rejected, and applied after explicit confirmation. Backend conflict and workspace validation remains in force.
+- Health details display backend versus Ollama availability and configured model; the extension refreshes health while the sidebar is visible.
+- Workspace tree and context commands are registered. File analysis asks before sending context, caps it at 12,000 characters, and workspace file paths are checked.
+- Setup and usage docs are updated in `orchestrix/README.md`.
+- `npm.cmd run compile`, `npm.cmd run lint`, and Python `compileall` passed after these changes. Automated test suites were not run.
+
+## Known gaps and recommended next work
+
+1. Review the duplicate Ollama clients at `backend/models/ollama_service.py` and `backend/services/ollama_service.py`; choose one canonical implementation and remove duplication safely.
+2. Agent selection is keyword-based. Workflow stages receive prior dependency output, but role-specific task briefs and durable artifacts between stages still need work.
+3. File proposals can now be listed, diff-reviewed, approved/rejected, and applied after explicit confirmation. Proposal state remains in memory and is lost when the backend restarts.
+4. Conversation history is persisted locally by the extension and sent as recent-turn context. Backend task history is still in memory; multi-window synchronization and conversation export/delete UI are not complete.
+5. The full testing/error-finder/error-resolver repair loop and durable project memory remain incomplete.
+6. Fill in `PROJECT_OVERVIEW.md` and keep root docs aligned with implemented behavior.
+7. Before publishing, replace the placeholder VS Code publisher and review the previously reported npm audit advisories.
 
 ## Runtime and setup
 
-The configured model `qwen2.5-coder:3b` is installed locally. Ollama and FastAPI were started and health-checked during the 2026-12-29 session. The processes may not persist after the terminal/session closes.
-
-From the repository root, start the backend:
+From the repository root, the handoff notes the backend can be started with:
 
 ```powershell
 python -m uvicorn backend.main:app --reload
 ```
 
-If `python` is unavailable in PowerShell on this machine:
+The extension setting `orchestrix.backendUrl` defaults to `http://127.0.0.1:8000`. Ollama is expected at `http://localhost:11434` with `qwen2.5-coder:3b` available. Ollama and backend processes may need to be started again after a machine/session restart.
 
-```powershell
-& 'C:\Users\praja\anaconda3\python.exe' -m uvicorn backend.main:app --reload
-```
+Extension checks/build/package scripts are in `orchestrix/package.json` (`compile`, `lint`, `test`, `build`, `package`).
 
-Ollama must be running at `http://localhost:11434`. On Windows it may already run as a background application; otherwise run `ollama serve` once. To test the model interactively, use `ollama run qwen2.5-coder:3b` and exit with `/bye`.
+## Verification record
 
-Configure the extension backend URL using `orchestrix.backendUrl` (default `http://127.0.0.1:8000`). The main API routes are `GET /health`, `GET /agents`, `POST /chat`, task status/create routes, and file-change list/approve/reject routes.
+The previous handoff recorded successful checks on 2026-12-29: Python suite 17 passed; extension compile/lint passed; VS Code suite 38 passed; backend/Ollama health and packaging checks were performed. A successful model-backed chat after Ollama startup was not confirmed then. Current compile/lint/compileall checks passed; automated tests and live backend/model workflows have not been rerun after the latest changes.
 
-## Verification
+## Next-agent instructions
 
-Verified on 2026-12-29:
-
-- Python suite: `python -m pytest -q` — 17 passed.
-- Workflow/output parser standalone checks passed.
-- Extension `compile` and `lint` passed.
-- Extension VS Code test suite — 38 passed.
-- FastAPI health returned `running`, Ollama connected, and 16 agents registered.
-- `/agents` returned 16 agents; `/changes` returned an empty list.
-- A live chat request failed as expected while Ollama was initially stopped; after Ollama was started, backend health confirmed the connection. A successful model-backed chat was not re-run after startup.
-- The production build completed and the VSIX archive was checked for runtime files and exclusion of tests.
-- `orchestrix-local.orchestrix@0.0.1` was installed and verified using the VS Code CLI.
-
-## Known gaps and follow-up
-
-1. `GET /health` reports `ollama_model: "unknown"` because the route reads `ollama_service.model`; the active service stores its model as `model_name`.
-2. The two Ollama service implementations should be reviewed and consolidated.
-3. Agent selection is keyword-based, and workflow stages currently pass the original request to each selected specialist.
-4. Workspace changes cannot yet be applied through an API route or reviewed/applied through the extension UI.
-5. Persistent project memory, task history, live per-agent progress, and the automated test/error-repair loop are not complete.
-6. `PROJECT_OVERVIEW.md` is empty. The root overview/role documents describe intended behavior and may need alignment with implementation.
-7. VSIX publisher is the local placeholder `orchestrix-local`. Replace it with the owned Marketplace publisher ID before publishing.
-8. `npm install --save-dev @vscode/vsce` reported 7 moderate audit advisories; review them before release.
-
-## Packaging
-
-From the extension directory:
-
-```sh
-npm run compile
-npm run lint
-npm test
-npm run build
-npm run package
-```
-
-The verified package is `orchestrix/orchestrix-0.0.1.vsix`. Install locally with:
-
-```sh
-code --install-extension orchestrix-0.0.1.vsix
-```
-
-## Repository caution
-
-The working tree contains existing modified and untracked backend/extension work, including files that predate the latest handoff updates. Inspect `git status --short` and review diffs before editing, staging, or committing. Do not discard unrelated work. `.env` is local and ignored; never include its contents in notes, output, or commits.
+Start with the user's latest task. Read this handoff and `git status --short` before editing. The extension improvements in this note are currently uncommitted. Do not discard or overwrite them. Keep `.env` contents out of notes, logs, and commits.

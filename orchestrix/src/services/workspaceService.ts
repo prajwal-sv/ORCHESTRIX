@@ -81,8 +81,13 @@ export class WorkspaceService {
     public getFileDetails(filePath: string): WorkspaceFileDetails {
         const rootPath = this.getWorkspaceFolderPath();
         const absolutePath = path.isAbsolute(filePath)
-            ? filePath
-            : path.join(rootPath, filePath);
+            ? path.resolve(filePath)
+            : path.resolve(rootPath, filePath);
+
+        const relativePath = path.relative(rootPath, absolutePath);
+        if (relativePath.startsWith('..') || path.isAbsolute(relativePath)) {
+            throw new Error('Selected file is outside the current workspace.');
+        }
 
         if (!fs.existsSync(absolutePath)) {
             throw new Error(`File does not exist: ${filePath}`);
@@ -94,7 +99,7 @@ export class WorkspaceService {
         }
 
         return {
-            relativePath: path.relative(rootPath, absolutePath),
+            relativePath,
             absolutePath,
             sizeBytes: stat.size,
             extension: path.extname(absolutePath).toLowerCase()

@@ -28,9 +28,12 @@
         <button id="agentsBtn" type="button" class="tool-btn" title="Refresh registered agents" aria-label="Refresh registered agents">
             Agents
         </button>
-        <button id="clearBtn" type="button" class="tool-btn" title="Clear conversation" aria-label="Clear conversation">
-            Clear
+        <button id="clearBtn" type="button" class="tool-btn" title="Start a new conversation" aria-label="Start a new conversation">
+            New chat
         </button>
+        <label class="sr-only" for="conversationSelect">Recent conversations</label>
+        <select id="conversationSelect" aria-label="Recent conversations"><option value="">Recent chats</option></select>
+        <button id="changesBtn" type="button" class="tool-btn" title="Review proposed file changes">Changes</button>
     </nav>
 
     <section id="statusSection" class="status-section" aria-label="Backend status">
@@ -40,6 +43,9 @@
             <span id="progressText">Ready</span>
         </div>
     </section>
+
+    <section id="workflowPanel" class="workflow-panel hidden" aria-live="polite" aria-label="Workflow progress"></section>
+    <section id="changesPanel" class="changes-panel hidden" aria-label="Proposed file changes"></section>
 
     <section id="agentActivity" class="agent-activity hidden" aria-label="Available agents">
         <div class="section-label">Agent Activity</div>

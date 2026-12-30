@@ -31,6 +31,7 @@ export interface ChatRequest {
     message: string;
     project_memory?: string;
     conversation_id?: string;
+    execution_id?: string;
     timeout_seconds?: number;
     max_retries?: number;
 }
@@ -83,6 +84,7 @@ export interface WorkflowInfo {
     stages?: WorkflowStageInfo[];
     started_at?: string | null;
     completed_at?: string | null;
+    current_agent_id?: string | null;
 }
 
 export interface ChatResponse {
@@ -131,6 +133,10 @@ export interface FileChangeInfo {
     description: string;
     status: FileChangeStatus;
     proposed_content: string | null;
+}
+
+export interface ExecutionProgress extends WorkflowInfo {
+    current_agent_id: string | null;
 }
 
 export interface ApprovalResponse {

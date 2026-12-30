@@ -83,6 +83,36 @@ body {
     gap: 6px;
 }
 
+.toolbar select {
+    min-width: 90px;
+    max-width: 150px;
+    color: var(--vscode-dropdown-foreground);
+    background: var(--vscode-dropdown-background);
+    border: 1px solid var(--vscode-dropdown-border);
+    padding: 4px;
+}
+
+.workflow-panel,
+.changes-panel {
+    margin: 8px;
+    padding: 8px;
+    border: 1px solid var(--vscode-panel-border);
+    border-radius: 5px;
+    font-size: 12px;
+}
+
+.workflow-stage,
+.change-card {
+    margin-top: 6px;
+    padding: 6px;
+    border-left: 2px solid var(--vscode-focusBorder);
+    overflow-wrap: anywhere;
+}
+
+.change-card button {
+    margin: 5px 5px 0 0;
+}
+
 .tool-btn {
     flex: 1;
     min-height: 32px;

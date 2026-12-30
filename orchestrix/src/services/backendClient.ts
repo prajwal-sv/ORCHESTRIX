@@ -9,6 +9,7 @@ import {
     BackendHealth,
     ChatRequest,
     ChatResponse,
+    ExecutionProgress,
     FileChangeInfo,
     TaskInfo
 } from '../types/api';
@@ -19,6 +20,7 @@ export type {
     BackendHealth,
     ChatRequest,
     ChatResponse,
+    ExecutionProgress,
     FileChangeInfo,
     TaskInfo
 };
@@ -184,11 +186,15 @@ export class BackendClient {
     public async sendMessage(
         message: string,
         projectMemory: string = '',
-        signal?: AbortSignal
+        signal?: AbortSignal,
+        conversationId?: string,
+        executionId?: string
     ): Promise<ChatResponse> {
         const payload: ChatRequest = {
             message,
-            project_memory: projectMemory
+            project_memory: projectMemory,
+            conversation_id: conversationId,
+            execution_id: executionId
         };
         const data = await this.post<ChatResponse>('/chat', payload, signal);
         if (typeof data.execution_id !== 'string' || typeof data.status !== 'string') {
@@ -223,6 +229,14 @@ export class BackendClient {
         return this.getTaskStatus(taskId);
     }
 
+    public async getExecutionProgress(executionId: string): Promise<ExecutionProgress> {
+        return this.get<ExecutionProgress>(`/executions/${encodeURIComponent(executionId)}/progress`);
+    }
+
+    public async cancelExecution(executionId: string): Promise<void> {
+        await this.post(`/executions/${encodeURIComponent(executionId)}/cancel`);
+    }
+
     public async getChanges(): Promise<FileChangeInfo[]> {
         return this.get<FileChangeInfo[]>('/changes');
     }
@@ -237,5 +251,9 @@ export class BackendClient {
         return this.post<ApprovalResponse>(
             `/changes/${encodeURIComponent(changeId)}/reject`
         );
+    }
+
+    public async applyChange(changeId: string): Promise<ApprovalResponse> {
+        return this.post<ApprovalResponse>(`/changes/${encodeURIComponent(changeId)}/apply`);
     }
 }

@@ -42,6 +42,9 @@ class Orchestrator:
 
         self._active_workflows: dict[str, Workflow] = {}
         self._current_agent_by_execution: dict[str, Optional[str]] = {}
+        self._active_stage_tasks: dict[str, asyncio.Task] = {}
+        self._pending_cancellations: set[str] = set()
+        self._completed_executions: set[str] = set()
 
     async def execute_task(
         self,
@@ -110,6 +113,11 @@ class Orchestrator:
                 "status": TaskStatus.FAILED.value,
                 "error": str(error),
             }
+        except asyncio.CancelledError:
+            current_task = self.task_manager.get_task(task.task_id)
+            if current_task and current_task.status in (TaskStatus.ASSIGNED, TaskStatus.IN_PROGRESS):
+                self.task_manager.cancel_task(task.task_id)
+            raise
 
     async def execute_request(
         self,
@@ -134,10 +142,26 @@ class Orchestrator:
         if exec_id in self._active_workflows:
             raise ValueError(f"Execution '{exec_id}' is already running.")
 
+        if exec_id in self._pending_cancellations:
+            self._pending_cancellations.discard(exec_id)
+            self._completed_executions.add(exec_id)
+            return {
+                "success": False,
+                "execution_id": exec_id,
+                "status": "cancelled",
+                "error": "Request cancelled before workflow startup.",
+                "selected_agents": [],
+                "agent_results": [],
+                "parsed_outputs": [],
+                "started_at": datetime.now(timezone.utc).isoformat(),
+                "completed_at": datetime.now(timezone.utc).isoformat(),
+            }
+
         started_at = datetime.now(timezone.utc)
         selected_agents = self.agent_selector.select_agents(request)
 
         if not selected_agents:
+            self._completed_executions.add(exec_id)
             return {
                 "success": False,
                 "execution_id": exec_id,
@@ -160,6 +184,9 @@ class Orchestrator:
         )
         self._active_workflows[exec_id] = workflow
         self._current_agent_by_execution[exec_id] = None
+        if exec_id in self._pending_cancellations:
+            self.workflow_engine.cancel_workflow(workflow)
+            self._pending_cancellations.discard(exec_id)
 
         agent_results: list[dict[str, Any]] = []
         parsed_outputs: list[dict[str, Any]] = []
@@ -177,13 +204,18 @@ class Orchestrator:
                 if output
             )
 
-            result = await self.execute_task(
-                description=stage.task_description,
-                agent_id=stage.agent_id,
-                project_memory=project_memory,
-                task_memory=task_memory,
-                timeout_seconds=timeout_seconds,
-            )
+            stage_task = asyncio.create_task(self.execute_task(
+                    description=stage.task_description,
+                    agent_id=stage.agent_id,
+                    project_memory=project_memory,
+                    task_memory=task_memory,
+                    timeout_seconds=timeout_seconds,
+                ))
+            self._active_stage_tasks[exec_id] = stage_task
+            try:
+                result = await stage_task
+            finally:
+                self._active_stage_tasks.pop(exec_id, None)
 
             agent_results.append(result)
 
@@ -243,21 +275,43 @@ class Orchestrator:
         finally:
             self._active_workflows.pop(exec_id, None)
             self._current_agent_by_execution.pop(exec_id, None)
+            self._active_stage_tasks.pop(exec_id, None)
+            self._completed_executions.add(exec_id)
+            if len(self._completed_executions) > 1000:
+                self._completed_executions.pop()
 
     def cancel_execution(self, execution_id: str) -> bool:
         """Cancel an active multi-agent execution by its execution ID."""
 
         workflow = self._active_workflows.get(execution_id)
         if workflow is None:
-            return False
+            if execution_id in self._completed_executions:
+                return False
+            self._pending_cancellations.add(execution_id)
+            if len(self._pending_cancellations) > 1000:
+                self._pending_cancellations.pop()
+            return True
 
         self.workflow_engine.cancel_workflow(workflow)
+        active_task = self._active_stage_tasks.get(execution_id)
+        if active_task is not None and not active_task.done():
+            active_task.cancel()
         return True
 
     def get_current_agent(self, execution_id: str) -> Optional[str]:
         """Return the agent ID currently running for an execution, if any."""
 
         return self._current_agent_by_execution.get(execution_id)
+
+    def get_execution_progress(self, execution_id: str) -> Optional[dict[str, Any]]:
+        """Return a snapshot of a currently running workflow."""
+        workflow = self._active_workflows.get(execution_id)
+        if workflow is None:
+            return None
+        return {
+            **workflow.to_report(),
+            "current_agent_id": self.get_current_agent(execution_id),
+        }
 
     def propose_file_change(
         self,

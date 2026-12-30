@@ -1,5 +1,6 @@
 
 from collections.abc import Awaitable, Callable
+import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -216,6 +217,11 @@ class WorkflowEngine:
                     stage.status = StageStatus.COMPLETED
                     stage.completed_at = datetime.now(timezone.utc)
                     succeeded = True
+                    break
+                except asyncio.CancelledError:
+                    stage.status = StageStatus.CANCELLED
+                    stage.completed_at = datetime.now(timezone.utc)
+                    workflow.cancelled = True
                     break
                 except Exception as error:
                     last_error = str(error)

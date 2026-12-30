@@ -5,6 +5,7 @@ import * as vscode from 'vscode';
 import { AgentService } from '../services/agentService';
 import { BackendClient } from '../services/backendClient';
 import { ChatService } from '../services/chatService';
+import { ConversationService } from '../services/conversationService';
 import { TaskService } from '../services/taskService';
 
 type IncomingWebviewMessage =
@@ -14,14 +15,22 @@ type IncomingWebviewMessage =
     | { type: 'cancelTask' }
     | { type: 'checkHealth' }
     | { type: 'refreshAgents' }
-    | { type: 'clearConversation' };
+    | { type: 'clearConversation' }
+    | { type: 'newConversation' }
+    | { type: 'selectConversation'; conversationId: string }
+    | { type: 'retryLastMessage' }
+    | { type: 'showChanges' }
+    | { type: 'reviewChange'; changeId: string }
+    | { type: 'approveChange'; changeId: string }
+    | { type: 'rejectChange'; changeId: string }
+    | { type: 'applyChange'; changeId: string };
 
 export function isValidIncomingMessage(raw: unknown): raw is IncomingWebviewMessage {
     if (typeof raw !== 'object' || raw === null) {
         return false;
     }
 
-    const msg = raw as { type?: unknown; text?: unknown; taskId?: unknown };
+    const msg = raw as { type?: unknown; text?: unknown; taskId?: unknown; conversationId?: unknown; changeId?: unknown };
     if (typeof msg.type !== 'string') {
         return false;
     }
@@ -32,7 +41,17 @@ export function isValidIncomingMessage(raw: unknown): raw is IncomingWebviewMess
         case 'checkHealth':
         case 'refreshAgents':
         case 'clearConversation':
+        case 'newConversation':
+        case 'retryLastMessage':
+        case 'showChanges':
             return true;
+        case 'selectConversation':
+            return typeof msg.conversationId === 'string';
+        case 'reviewChange':
+        case 'approveChange':
+        case 'rejectChange':
+        case 'applyChange':
+            return typeof msg.changeId === 'string';
         case 'userMessage':
             return typeof msg.text === 'string' && msg.text.trim().length > 0;
         case 'openTask':
@@ -54,7 +73,8 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
         private readonly backendClient: BackendClient,
         private readonly taskService: TaskService,
         private readonly agentService: AgentService,
-        private readonly chatService: ChatService
+        private readonly chatService: ChatService,
+        private readonly conversationService: ConversationService
     ) {}
 
     public resolveWebviewView(webviewView: vscode.WebviewView): void {
@@ -77,9 +97,11 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
                     return;
                 }
 
+                try {
                 switch (rawMessage.type) {
                     case 'ready':
                         await this.checkAndPublishHealth();
+                        await this.publishConversation();
                         break;
                     case 'userMessage':
                         await this.handleUserMessage(rawMessage.text);
@@ -99,6 +121,36 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
                     case 'clearConversation':
                         await this.clearConversation();
                         break;
+                    case 'newConversation':
+                        await this.createConversation();
+                        break;
+                    case 'selectConversation':
+                        await this.selectConversation(rawMessage.conversationId);
+                        break;
+                    case 'retryLastMessage':
+                        await this.retryLastMessage();
+                        break;
+                    case 'showChanges':
+                        await this.publishChanges();
+                        break;
+                    case 'reviewChange':
+                        await this.reviewChange(rawMessage.changeId);
+                        break;
+                    case 'approveChange':
+                        await this.approveChange(rawMessage.changeId);
+                        break;
+                    case 'rejectChange':
+                        await this.rejectChange(rawMessage.changeId);
+                        break;
+                    case 'applyChange':
+                        await this.applyChange(rawMessage.changeId);
+                        break;
+                }
+                } catch (error) {
+                    await this.postMessage({
+                        type: 'error',
+                        text: error instanceof Error ? error.message : 'The requested action failed.'
+                    });
                 }
             }
         );
@@ -114,6 +166,12 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
         });
 
         this.disposables.push(messageListener, visibilityListener, disposeListener);
+        const healthTimer = setInterval(() => {
+            if (this.webviewView?.visible) {
+                void this.checkAndPublishHealth();
+            }
+        }, 15000);
+        this.disposables.push({ dispose: () => clearInterval(healthTimer) });
     }
 
     public async checkAndPublishHealth(): Promise<boolean> {
@@ -125,8 +183,8 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
                 ollamaConnected: health.ollama_connected,
                 registeredAgents: health.registered_agents,
                 statusText: health.ollama_connected
-                    ? `Connected (${health.registered_agents} agents, Ollama online)`
-                    : `Backend connected (${health.registered_agents} agents, Ollama offline)`
+                    ? `Backend and Ollama connected · ${health.ollama_model} · ${health.registered_agents} agents`
+                    : `Backend connected · Ollama offline · ${health.registered_agents} agents`
             });
             return true;
         } catch (error) {
@@ -180,7 +238,13 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
         });
 
         try {
-            const result = await this.chatService.sendMessage(text);
+            const conversationId = this.conversationService.getActiveConversation().id;
+            const request = this.conversationService.sendMessage(text, conversationId);
+            const executionId = this.chatService.getActiveExecutionId();
+            if (executionId) {
+                void this.pollExecution(executionId);
+            }
+            const result = await request;
 
             await this.postMessage({
                 type: 'taskState',
@@ -197,7 +261,10 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
                 text: result.final_output || (result.error ?? 'Task completed with no text output.'),
                 selectedAgents: result.selected_agents,
                 taskId: result.parent_task_id ?? result.execution_id,
-                agentResults: result.agent_results
+                agentResults: result.agent_results,
+                workflow: result.workflow_report,
+                conversation: this.conversationService.getConversation(conversationId),
+                conversations: this.conversationService.getRecentConversations()
             });
         } catch (error) {
             const message = error instanceof Error ? error.message : 'Failed to execute request.';
@@ -213,12 +280,127 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
                 type: 'error',
                 text: message
             });
+            await this.publishConversation();
         }
     }
 
     public async clearConversation(): Promise<void> {
+        await this.createConversation();
+    }
+
+    private async createConversation(): Promise<void> {
         this.chatService.clearConversation();
-        await this.postMessage({ type: 'clear' });
+        const conversation = this.conversationService.createConversation();
+        await this.postMessage({ type: 'conversation', conversation, conversations: this.conversationService.getRecentConversations() });
+    }
+
+    private async selectConversation(id: string): Promise<void> {
+        const conversation = this.conversationService.selectConversation(id);
+        if (conversation) {
+            await this.postMessage({ type: 'conversation', conversation, conversations: this.conversationService.getRecentConversations() });
+        }
+    }
+
+    private async publishConversation(): Promise<void> {
+        const conversation = this.conversationService.getActiveConversation();
+        await this.postMessage({ type: 'conversation', conversation, conversations: this.conversationService.getRecentConversations() });
+    }
+
+    private async retryLastMessage(): Promise<void> {
+        const conversation = this.conversationService.getActiveConversation();
+        const lastUser = [...conversation.messages].reverse().find((item) => item.role === 'user');
+        if (lastUser) {
+            await this.handleUserMessage(lastUser.content);
+        }
+    }
+
+    private async pollExecution(executionId: string): Promise<void> {
+        while (this.chatService.getActiveExecutionId() === executionId) {
+            try {
+                const progress = await this.backendClient.getExecutionProgress(executionId);
+                await this.postMessage({ type: 'workflow', workflow: progress });
+                const current = progress.current_agent_id
+                    ? `Working with ${progress.current_agent_id}`
+                    : 'Preparing workflow...';
+                await this.postMessage({
+                    type: 'taskState', state: 'running',
+                    statusText: `${current} · ${progress.completed_stages.length}/${progress.stages?.length ?? 0} stages complete`,
+                    selectedAgents: progress.stages?.map((stage) => stage.agent_id) ?? []
+                });
+            } catch {
+                // A 404 is expected once execution finishes before the final chat response arrives.
+            }
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+        }
+    }
+
+    private async publishChanges(): Promise<void> {
+        try {
+            await this.postMessage({ type: 'changes', changes: await this.backendClient.getChanges() });
+        } catch (error) {
+            await this.postMessage({ type: 'error', text: error instanceof Error ? error.message : 'Unable to load proposed changes.' });
+        }
+    }
+
+    private async reviewChange(changeId: string): Promise<void> {
+        const change = (await this.backendClient.getChanges()).find((item) => item.change_id === changeId);
+        if (!change) {
+            throw new Error('This proposed change is no longer available. Refresh the changes list.');
+        }
+        const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+        if (!root) {
+            throw new Error('Open a workspace folder before reviewing file changes.');
+        }
+        const path = await import('path');
+        const targetPath = path.resolve(root, change.file_path);
+        const relative = path.relative(root, targetPath);
+        if (relative.startsWith('..') || path.isAbsolute(relative)) {
+            throw new Error('The proposed path is outside the open workspace.');
+        }
+        const target = vscode.Uri.file(targetPath);
+        let language = 'plaintext';
+        let source: vscode.TextDocument;
+        try {
+            source = await vscode.workspace.openTextDocument(target);
+            language = source.languageId;
+        } catch {
+            source = await vscode.workspace.openTextDocument({ language, content: '' });
+        }
+        const proposed = await vscode.workspace.openTextDocument({ language, content: change.proposed_content ?? '' });
+        await vscode.commands.executeCommand('vscode.diff', source.uri, proposed.uri, `ORCHESTRIX: ${change.file_path}`);
+    }
+
+    private async approveChange(changeId: string): Promise<void> {
+        await this.backendClient.approveChange(changeId);
+        await this.postMessage({ type: 'notice', text: 'Proposal approved. Review it, then choose Apply to write it.' });
+        await this.publishChanges();
+    }
+
+    private async rejectChange(changeId: string): Promise<void> {
+        await this.backendClient.rejectChange(changeId);
+        await this.publishChanges();
+    }
+
+    private async applyChange(changeId: string): Promise<void> {
+        const change = (await this.backendClient.getChanges()).find((item) => item.change_id === changeId);
+        const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+        if (change && root) {
+            const path = await import('path');
+            const target = path.resolve(root, change.file_path);
+            const openDocument = vscode.workspace.textDocuments.find((doc) =>
+                doc.uri.scheme === 'file' && path.resolve(doc.uri.fsPath) === target
+            );
+            if (openDocument?.isDirty) {
+                throw new Error('Save or revert the open file first, then create a fresh proposal so the backend can verify its base content.');
+            }
+        }
+        const choice = await vscode.window.showWarningMessage('Apply this approved ORCHESTRIX file change?', { modal: true }, 'Apply');
+        if (choice !== 'Apply') {
+            return;
+        }
+        const result = await this.backendClient.applyChange(changeId);
+        await this.postMessage({ type: 'notice', text: result.message });
+        await this.publishChanges();
     }
 
     private async publishTaskDetails(taskId: string): Promise<void> {

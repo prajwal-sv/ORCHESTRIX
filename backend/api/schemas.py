@@ -28,6 +28,7 @@ class ChatRequest(BaseModel):
 
     message: str = Field(..., min_length=1, max_length=20000)
     project_memory: str = Field(default="", max_length=10000)
+    execution_id: Optional[str] = None
     timeout_seconds: Optional[float] = Field(default=None, gt=0)
     max_retries: int = Field(default=0, ge=0, le=5)
 

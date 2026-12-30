@@ -36,6 +36,11 @@
           "type": "webview",
           "id": "orchestrix.chatView",
           "name": "ORCHESTRIX Chat"
+        },
+        {
+          "type": "tree",
+          "id": "orchestrix.workspaceView",
+          "name": "Workspace"
         }
       ]
     },
@@ -58,7 +63,7 @@
       },
       {
         "command": "orchestrix.clearConversation",
-        "title": "ORCHESTRIX: Clear Conversation"
+        "title": "ORCHESTRIX: Start New Conversation"
       },
       {
         "command": "orchestrix.cancelTask",
@@ -67,8 +72,53 @@
       {
         "command": "orchestrix.openSettings",
         "title": "ORCHESTRIX: Open Settings"
+      },
+      {
+        "command": "orchestrix.showWorkspaceInfo",
+        "title": "ORCHESTRIX: Show Workspace Info"
+      },
+      {
+        "command": "orchestrix.refreshWorkspace",
+        "title": "ORCHESTRIX: Refresh Workspace"
+      },
+      {
+        "command": "orchestrix.showProjectFiles",
+        "title": "ORCHESTRIX: Show Project Files"
+      },
+      {
+        "command": "orchestrix.inspectSelectedFile",
+        "title": "ORCHESTRIX: Inspect Selected File"
+      },
+      {
+        "command": "orchestrix.analyzeSelectedFile",
+        "title": "ORCHESTRIX: Analyze Selected File"
+      },
+      {
+        "command": "orchestrix.openWorkspaceFile",
+        "title": "ORCHESTRIX: Open Workspace File"
       }
     ],
+    "menus": {
+      "view/item/context": [
+        {
+          "command": "orchestrix.analyzeSelectedFile",
+          "when": "view == orchestrix.workspaceView && viewItem == orchestrixFile",
+          "group": "inline"
+        },
+        {
+          "command": "orchestrix.inspectSelectedFile",
+          "when": "view == orchestrix.workspaceView && viewItem == orchestrixFile",
+          "group": "inline"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "orchestrix.refreshWorkspace",
+          "when": "view == orchestrix.workspaceView",
+          "group": "navigation"
+        }
+      ]
+    },
     "keybindings": [
       {
         "command": "orchestrix.openChat",
@@ -91,9 +141,9 @@
         },
         "orchestrix.requestTimeoutMs": {
           "type": "number",
-          "default": 120000,
+          "default": 300000,
           "minimum": 5000,
-          "description": "Request timeout in milliseconds for backend API calls."
+          "description": "Request timeout in milliseconds for multi-agent workflows."
         }
       }
     }

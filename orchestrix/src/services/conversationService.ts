@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 
 import { ChatResponse } from '../types/api';
 import { ChatService } from './chatService';
-import { StorageService, StoredConversationSummary } from './storageService';
+import { StorageService, StoredConversation, StoredConversationSummary } from './storageService';
 
 export interface ConversationMessage {
     id: string;
@@ -29,7 +29,21 @@ export class ConversationService {
     constructor(
         private readonly chatService: ChatService,
         private readonly storageService: StorageService
-    ) {}
+    ) {
+        for (const saved of storageService.getConversations()) {
+            this.conversations.set(saved.id, {
+                id: saved.id,
+                title: saved.title,
+                createdAt: saved.createdAt,
+                updatedAt: saved.updatedAt,
+                messages: saved.messages
+            });
+        }
+        this.activeConversationId = storageService.getActiveConversationId();
+        if (!this.activeConversationId || !this.conversations.has(this.activeConversationId)) {
+            this.activeConversationId = this.getRecentConversations()[0]?.id ?? null;
+        }
+    }
 
     public createConversation(title: string = 'New Conversation'): Conversation {
         const now = new Date().toISOString();
@@ -43,7 +57,7 @@ export class ConversationService {
 
         this.conversations.set(conversation.id, conversation);
         this.activeConversationId = conversation.id;
-        void this.persistSummaries();
+        void this.persistConversations();
         return conversation;
     }
 
@@ -59,6 +73,16 @@ export class ConversationService {
 
     public getConversation(conversationId: string): Conversation | null {
         return this.conversations.get(conversationId) ?? null;
+    }
+
+    public selectConversation(conversationId: string): Conversation | null {
+        const conversation = this.conversations.get(conversationId);
+        if (!conversation) {
+            return null;
+        }
+        this.activeConversationId = conversationId;
+        void this.persistConversations();
+        return conversation;
     }
 
     public getMessages(conversationId: string): ConversationMessage[] {
@@ -100,15 +124,23 @@ export class ConversationService {
             content: trimmed,
             timestamp: now
         });
+        if (conversation.title === 'New Conversation') {
+            conversation.title = trimmed.replace(/\s+/g, ' ').slice(0, 48) || 'New Conversation';
+        }
         conversation.updatedAt = now;
 
         try {
-            const response = await this.chatService.sendMessage(trimmed);
+            const context = conversation.messages.slice(0, -1).slice(-12).map((item) =>
+                `${item.role.toUpperCase()}: ${item.content}`
+            ).join('\n\n').slice(-8000);
+            const responsePromise = this.chatService.sendMessage(trimmed, conversation.id, context);
+            await this.persistConversations();
+            const response = await responsePromise;
             const taskId = response.parent_task_id ?? response.execution_id;
 
             conversation.messages.push({
                 id: randomUUID(),
-                role: 'assistant',
+                role: response.success ? 'assistant' : 'error',
                 content: response.final_output || (response.error ?? ''),
                 timestamp: new Date().toISOString(),
                 taskId,
@@ -119,7 +151,7 @@ export class ConversationService {
             if (taskId) {
                 await this.storageService.addRecentTaskId(taskId);
             }
-            await this.persistSummaries();
+            await this.persistConversations();
 
             return response;
         } catch (error) {
@@ -132,7 +164,7 @@ export class ConversationService {
                 timestamp: new Date().toISOString()
             });
             conversation.updatedAt = new Date().toISOString();
-            await this.persistSummaries();
+            await this.persistConversations();
             throw new Error(message);
         }
     }
@@ -144,7 +176,7 @@ export class ConversationService {
         }
         conversation.title = newTitle.trim();
         conversation.updatedAt = new Date().toISOString();
-        void this.persistSummaries();
+        void this.persistConversations();
         return true;
     }
 
@@ -154,20 +186,22 @@ export class ConversationService {
             if (this.activeConversationId === conversationId) {
                 this.activeConversationId = null;
             }
-            void this.persistSummaries();
+            void this.persistConversations();
         }
         return deleted;
     }
 
-    private async persistSummaries(): Promise<void> {
-        const summaries = Array.from(this.conversations.values())
+    private async persistConversations(): Promise<void> {
+        const items: StoredConversation[] = Array.from(this.conversations.values())
             .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
             .map((conv) => ({
                 id: conv.id,
                 title: conv.title,
                 updatedAt: conv.updatedAt,
-                messageCount: conv.messages.length
+                createdAt: conv.createdAt,
+                messageCount: conv.messages.length,
+                messages: conv.messages
             }));
-        await this.storageService.saveRecentConversations(summaries);
+        await this.storageService.saveConversations(items, this.activeConversationId);
     }
 }

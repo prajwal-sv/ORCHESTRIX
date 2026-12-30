@@ -19,6 +19,7 @@ export class ChatService {
     private isSending = false;
     private abortController: AbortController | null = null;
     private lastUserMessage: string | null = null;
+    private activeExecutionId: string | null = null;
 
     constructor(private readonly backendClient: BackendClient) {}
 
@@ -34,7 +35,15 @@ export class ChatService {
         return this.isSending;
     }
 
-    public async sendMessage(rawText: string): Promise<ChatResponse> {
+    public getActiveExecutionId(): string | null {
+        return this.activeExecutionId;
+    }
+
+    public async sendMessage(
+        rawText: string,
+        conversationId?: string,
+        conversationContext: string = ''
+    ): Promise<ChatResponse> {
         const text = rawText.trim();
         if (!text) {
             throw new Error('Message cannot be empty.');
@@ -44,9 +53,13 @@ export class ChatService {
             throw new Error('A message is already being processed. Please wait or cancel it.');
         }
 
+        if (conversationId) {
+            this.conversationId = conversationId;
+        }
         this.isSending = true;
         this.lastUserMessage = text;
         this.abortController = new AbortController();
+        this.activeExecutionId = randomUUID();
 
         this.messages.push({
             id: randomUUID(),
@@ -58,8 +71,10 @@ export class ChatService {
         try {
             const response = await this.backendClient.sendMessage(
                 text,
-                '',
-                this.abortController.signal
+                conversationContext,
+                this.abortController.signal,
+                conversationId,
+                this.activeExecutionId
             );
 
             this.messages.push({
@@ -87,6 +102,7 @@ export class ChatService {
         } finally {
             this.isSending = false;
             this.abortController = null;
+            this.activeExecutionId = null;
         }
     }
 
@@ -100,6 +116,10 @@ export class ChatService {
     public cancelActiveRequest(): boolean {
         if (!this.isSending || !this.abortController) {
             return false;
+        }
+        const executionId = this.activeExecutionId;
+        if (executionId) {
+            void this.backendClient.cancelExecution(executionId).catch(() => undefined);
         }
         this.abortController.abort();
         return true;

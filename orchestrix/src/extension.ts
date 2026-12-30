@@ -3,9 +3,15 @@ import * as vscode from 'vscode';
 
 import { CommandManager } from './commands/commandManager';
 import { SidebarProvider } from './providers/sidebarProvider';
+import { WorkspaceTreeViewProvider } from './providers/treeViewProvider';
+import { registerWorkspaceCommands } from './commands/workspaceCommands';
 import { AgentService } from './services/agentService';
 import { BackendClient } from './services/backendClient';
 import { ChatService } from './services/chatService';
+import { ConversationService } from './services/conversationService';
+import { StorageService } from './services/storageService';
+import { WorkspaceService } from './services/workspaceService';
+import { NotificationService } from './services/notificationService';
 import { TaskService } from './services/taskService';
 
 let activeTaskService: TaskService | undefined;
@@ -18,12 +24,16 @@ export function activate(context: vscode.ExtensionContext): void {
 
         const config = vscode.workspace.getConfiguration('orchestrix');
         const backendUrl = config.get<string>('backendUrl', 'http://127.0.0.1:8000');
-        const requestTimeoutMs = config.get<number>('requestTimeoutMs', 120000);
+        const requestTimeoutMs = config.get<number>('requestTimeoutMs', 300000);
 
         const backendClient = new BackendClient(backendUrl, requestTimeoutMs);
         const taskService = new TaskService(backendClient);
         const agentService = new AgentService(backendClient);
         const chatService = new ChatService(backendClient);
+        const storageService = new StorageService(context);
+        const conversationService = new ConversationService(chatService, storageService);
+        const workspaceService = new WorkspaceService(backendClient);
+        const notificationService = new NotificationService();
 
         activeTaskService = taskService;
         activeAgentService = agentService;
@@ -34,7 +44,8 @@ export function activate(context: vscode.ExtensionContext): void {
             backendClient,
             taskService,
             agentService,
-            chatService
+            chatService,
+            conversationService
         );
 
         context.subscriptions.push(
@@ -57,6 +68,19 @@ export function activate(context: vscode.ExtensionContext): void {
             }
         });
         commandManager.registerAll(context);
+
+        const treeProvider = new WorkspaceTreeViewProvider();
+        context.subscriptions.push(
+            treeProvider,
+            vscode.window.registerTreeDataProvider('orchestrix.workspaceView', treeProvider)
+        );
+        registerWorkspaceCommands(context, {
+            workspaceService,
+            notificationService,
+            refreshTree: () => treeProvider.refresh(),
+            submitMessage: (message) => sidebarProvider.handleUserMessage(message),
+            openChatView: async () => { await vscode.commands.executeCommand('orchestrix.chatView.focus'); }
+        });
 
         // Non-blocking initial health check and agent cache warmup.
         void sidebarProvider.checkAndPublishHealth().then((connected) => {

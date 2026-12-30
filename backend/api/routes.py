@@ -50,8 +50,8 @@ async def health(
     return HealthResponse(
         status="running" if connected else "degraded",
         ollama_connected=connected,
-        ollama_model=getattr(ollama_service, "model", "unknown"),
-        ollama_url=getattr(ollama_service, "base_url", "unknown"),
+        ollama_model=getattr(ollama_service, "model", getattr(ollama_service, "model_name", "unknown")),
+        ollama_url=getattr(ollama_service, "base_url", getattr(ollama_service, "api_url", "unknown")),
         registered_agents=agent_registry.count_agents(),
     )
 
@@ -67,6 +67,7 @@ async def chat(
         result = await orchestrator.execute_request(
             request=request.message,
             project_memory=request.project_memory,
+            execution_id=request.execution_id,
             timeout_seconds=request.timeout_seconds,
             max_retries=request.max_retries,
         )
@@ -127,6 +128,48 @@ async def list_changes(
     """List all proposed workspace file changes."""
 
     return [_serialize_change(c) for c in workspace_manager.get_all_changes()]
+
+
+@router.post("/changes/{change_id}/apply", response_model=ApprovalActionResponse)
+async def apply_change(
+    change_id: str,
+    workspace_manager: WorkspaceManager = Depends(get_workspace_manager),
+) -> ApprovalActionResponse:
+    """Apply an approved proposal after WorkspaceManager conflict checks."""
+    try:
+        change = workspace_manager.apply_change(change_id)
+        return ApprovalActionResponse(
+            success=True,
+            change_id=change.change_id,
+            status=change.status.value,
+            message="File change applied.",
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+    except Exception as error:
+        raise HTTPException(status_code=409, detail=str(error))
+
+
+@router.get("/executions/{execution_id}/progress")
+async def execution_progress(
+    execution_id: str,
+    orchestrator: Orchestrator = Depends(get_orchestrator),
+) -> dict:
+    progress = orchestrator.get_execution_progress(execution_id)
+    if progress is None:
+        raise HTTPException(status_code=404, detail="Execution is not active.")
+    return progress
+
+
+@router.post("/executions/{execution_id}/cancel")
+async def cancel_execution(
+    execution_id: str,
+    orchestrator: Orchestrator = Depends(get_orchestrator),
+) -> dict:
+    cancelled = orchestrator.cancel_execution(execution_id)
+    if not cancelled:
+        raise HTTPException(status_code=404, detail="Execution is not active.")
+    return {"success": True, "execution_id": execution_id, "status": "cancelling"}
 
 
 @router.post("/changes/{change_id}/approve", response_model=ApprovalActionResponse)

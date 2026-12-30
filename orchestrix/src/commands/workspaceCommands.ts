@@ -14,19 +14,12 @@ export interface WorkspaceCommandDependencies {
     openChatView: () => Promise<void>;
 }
 
-const registeredWorkspaceCommands = new Set<string>();
-
 function registerOnce(
     context: vscode.ExtensionContext,
     commandId: string,
     handler: (...args: unknown[]) => Promise<void> | void
 ): void {
-    if (registeredWorkspaceCommands.has(commandId)) {
-        return;
-    }
-
     const disposable = vscode.commands.registerCommand(commandId, handler);
-    registeredWorkspaceCommands.add(commandId);
     context.subscriptions.push(disposable);
 }
 
@@ -79,15 +72,16 @@ export function registerWorkspaceCommands(
         }
     });
 
-    registerOnce(context, 'orchestrix.inspectSelectedFile', () => {
+    registerOnce(context, 'orchestrix.inspectSelectedFile', (uriArg?: unknown) => {
         const editor = vscode.window.activeTextEditor;
-        if (!editor) {
+        const filePath = uriArg instanceof vscode.Uri ? uriArg.fsPath : editor?.document.uri.fsPath;
+        if (!filePath) {
             void deps.notificationService.warn('No file is currently open or selected.');
             return;
         }
 
         try {
-            const details = deps.workspaceService.getFileDetails(editor.document.uri.fsPath);
+            const details = deps.workspaceService.getFileDetails(filePath);
             void deps.notificationService.info(
                 `${details.relativePath} (${details.sizeBytes} bytes)`
             );
@@ -113,10 +107,24 @@ export function registerWorkspaceCommands(
 
         try {
             const details = deps.workspaceService.getFileDetails(filePath);
-            const content = fs.readFileSync(details.absolutePath, 'utf8').slice(0, 8000);
+            const document = await vscode.workspace.openTextDocument(vscode.Uri.file(details.absolutePath));
+            const selectedText = vscode.window.activeTextEditor?.document.uri.fsPath === details.absolutePath
+                ? vscode.window.activeTextEditor.document.getText(vscode.window.activeTextEditor.selection)
+                : '';
+            const source = selectedText || document.getText();
+            const truncated = source.length > 12000;
+            const content = source.slice(0, 12000);
+            const choice = await vscode.window.showWarningMessage(
+                `Send ${selectedText ? 'the selected text' : 'file contents'} from ${details.relativePath} to the configured ORCHESTRIX backend?${truncated ? ' Only the first 12,000 characters will be included.' : ''}`,
+                { modal: true },
+                'Send context'
+            );
+            if (choice !== 'Send context') {
+                return;
+            }
             await deps.openChatView();
             await deps.submitMessage(
-                `Analyze this file (${details.relativePath}):\n\n\`\`\`\n${content}\n\`\`\``
+                `Analyze this ${selectedText ? 'selection' : 'file'} (${details.relativePath})${truncated ? '; content truncated to first 12,000 characters' : ''}:\n\n\`\`\`\n${content}\n\`\`\``
             );
         } catch (error) {
             const message = error instanceof Error ? error.message : 'Failed to analyze file.';

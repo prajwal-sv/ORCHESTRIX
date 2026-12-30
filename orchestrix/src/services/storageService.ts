@@ -14,6 +14,18 @@ export interface StoredConversationSummary {
     messageCount: number;
 }
 
+export interface StoredConversation extends StoredConversationSummary {
+    createdAt: string;
+    messages: Array<{
+        id: string;
+        role: 'user' | 'assistant' | 'error';
+        content: string;
+        timestamp: string;
+        taskId?: string | null;
+        selectedAgents?: string[];
+    }>;
+}
+
 export interface UiPreferences {
     compactMode: boolean;
     showAgentIds: boolean;
@@ -23,6 +35,8 @@ const STORAGE_VERSION = 1;
 
 const KEYS = {
     recentConversations: 'orchestrix.recentConversations',
+    conversations: 'orchestrix.conversations',
+    activeConversation: 'orchestrix.activeConversation',
     lastSelectedAgent: 'orchestrix.lastSelectedAgent',
     recentTaskIds: 'orchestrix.recentTaskIds',
     uiPreferences: 'orchestrix.uiPreferences',
@@ -83,6 +97,37 @@ export class StorageService {
 
     public async clearConversationHistory(): Promise<void> {
         await this.context.workspaceState.update(KEYS.recentConversations, undefined);
+        await this.context.workspaceState.update(KEYS.conversations, undefined);
+        await this.context.workspaceState.update(KEYS.activeConversation, undefined);
+    }
+
+    public getConversations(): StoredConversation[] {
+        const items = this.readRecord<StoredConversation[]>(this.context.workspaceState, KEYS.conversations, []);
+        if (Array.isArray(items) && items.length > 0) {
+            return items;
+        }
+        return this.getRecentConversations().map((summary) => ({
+            ...summary,
+            createdAt: summary.updatedAt,
+            messages: []
+        }));
+    }
+
+    public async saveConversations(items: StoredConversation[], activeId: string | null): Promise<void> {
+        const limited = items.slice(0, 50).map((item) => ({
+            ...item,
+            messages: item.messages.slice(-200)
+        }));
+        await this.writeRecord(this.context.workspaceState, KEYS.conversations, limited);
+        await this.writeRecord(this.context.workspaceState, KEYS.activeConversation, activeId);
+        await this.saveRecentConversations(limited.map(({ id, title, updatedAt, messages }) => ({
+            id, title, updatedAt, messageCount: messages.length
+        })));
+    }
+
+    public getActiveConversationId(): string | null {
+        const id = this.readRecord<string | null>(this.context.workspaceState, KEYS.activeConversation, null);
+        return typeof id === 'string' ? id : null;
     }
 
     public getLastSelectedAgent(): string | null {
