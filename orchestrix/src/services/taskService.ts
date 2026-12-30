@@ -1,5 +1,6 @@
 
-import { BackendClient, ChatResponse, TaskStatusResponse } from './backendClient';
+import { ChatResponse, TaskInfo } from '../types/api';
+import { BackendClient } from './backendClient';
 
 export type TaskState = 'idle' | 'running' | 'completed' | 'failed' | 'cancelled';
 
@@ -90,7 +91,7 @@ export class TaskService {
         }
     }
 
-    public async getTaskProgress(taskId?: string): Promise<TaskStatusResponse | null> {
+    public async getTaskProgress(taskId?: string): Promise<TaskInfo | null> {
         const targetId = taskId ?? this.activeTask?.taskId;
         if (!targetId) {
             return null;

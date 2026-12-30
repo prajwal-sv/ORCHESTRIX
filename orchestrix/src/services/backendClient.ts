@@ -2,61 +2,26 @@
 import * as http from 'http';
 import * as https from 'https';
 
-export interface HealthResponse {
-    application: string;
-    status: string;
-    ollama_connected: boolean;
-    ollama_model: string;
-    ollama_url: string;
-    registered_agents: number;
-}
+import {
+    AgentExecutionResult,
+    AgentInfo,
+    ApprovalResponse,
+    BackendHealth,
+    ChatRequest,
+    ChatResponse,
+    FileChangeInfo,
+    TaskInfo
+} from '../types/api';
 
-export interface AgentInfo {
-    agent_id: string;
-    agent_name: string;
-    role: string;
-    description: string;
-    is_active: boolean;
-}
-
-export interface ChatResponse {
-    success: boolean;
-    execution_id: string;
-    parent_task_id?: string | null;
-    status: string;
-    selected_agents: string[];
-    final_output: string;
-    agent_results: Array<Record<string, unknown>>;
-    parsed_outputs: Array<Record<string, unknown>>;
-    workflow_report?: Record<string, unknown> | null;
-    error?: string | null;
-}
-
-export interface TaskStatusResponse {
-    task_id: string;
-    description: string;
-    status: string;
-    assigned_agent_id?: string | null;
-    result?: string | null;
-    error?: string | null;
-    created_at: string;
-    updated_at: string;
-}
-
-export interface FileChange {
-    change_id: string;
-    file_path: string;
-    description: string;
-    status: string;
-    proposed_content?: string | null;
-}
-
-export interface ApprovalActionResponse {
-    success: boolean;
-    change_id: string;
-    status: string;
-    message: string;
-}
+export type {
+    AgentInfo,
+    ApprovalResponse,
+    BackendHealth,
+    ChatRequest,
+    ChatResponse,
+    FileChangeInfo,
+    TaskInfo
+};
 
 export class BackendClient {
     private readonly baseUrl: string;
@@ -208,8 +173,8 @@ export class BackendClient {
         return this.request<T>('POST', path, body, signal);
     }
 
-    public async checkHealth(): Promise<HealthResponse> {
-        const data = await this.get<HealthResponse>('/health');
+    public async checkHealth(): Promise<BackendHealth> {
+        const data = await this.get<BackendHealth>('/health');
         if (typeof data.status !== 'string' || typeof data.registered_agents !== 'number') {
             throw new Error('Invalid health response format from backend.');
         }
@@ -221,14 +186,11 @@ export class BackendClient {
         projectMemory: string = '',
         signal?: AbortSignal
     ): Promise<ChatResponse> {
-        const data = await this.post<ChatResponse>(
-            '/chat',
-            {
-                message,
-                project_memory: projectMemory
-            },
-            signal
-        );
+        const payload: ChatRequest = {
+            message,
+            project_memory: projectMemory
+        };
+        const data = await this.post<ChatResponse>('/chat', payload, signal);
         if (typeof data.execution_id !== 'string' || typeof data.status !== 'string') {
             throw new Error('Invalid chat response format from backend.');
         }
@@ -244,8 +206,8 @@ export class BackendClient {
         agentId: string,
         projectMemory: string = '',
         taskMemory: string = ''
-    ): Promise<Record<string, unknown>> {
-        return this.post<Record<string, unknown>>('/tasks', {
+    ): Promise<AgentExecutionResult> {
+        return this.post<AgentExecutionResult>('/tasks', {
             description,
             agent_id: agentId,
             project_memory: projectMemory,
@@ -253,26 +215,26 @@ export class BackendClient {
         });
     }
 
-    public async getTaskStatus(taskId: string): Promise<TaskStatusResponse> {
-        return this.get<TaskStatusResponse>(`/tasks/${encodeURIComponent(taskId)}`);
+    public async getTaskStatus(taskId: string): Promise<TaskInfo> {
+        return this.get<TaskInfo>(`/tasks/${encodeURIComponent(taskId)}`);
     }
 
-    public async getWorkflowProgress(taskId: string): Promise<TaskStatusResponse> {
+    public async getWorkflowProgress(taskId: string): Promise<TaskInfo> {
         return this.getTaskStatus(taskId);
     }
 
-    public async getChanges(): Promise<FileChange[]> {
-        return this.get<FileChange[]>('/changes');
+    public async getChanges(): Promise<FileChangeInfo[]> {
+        return this.get<FileChangeInfo[]>('/changes');
     }
 
-    public async approveChange(changeId: string): Promise<ApprovalActionResponse> {
-        return this.post<ApprovalActionResponse>(
+    public async approveChange(changeId: string): Promise<ApprovalResponse> {
+        return this.post<ApprovalResponse>(
             `/changes/${encodeURIComponent(changeId)}/approve`
         );
     }
 
-    public async rejectChange(changeId: string): Promise<ApprovalActionResponse> {
-        return this.post<ApprovalActionResponse>(
+    public async rejectChange(changeId: string): Promise<ApprovalResponse> {
+        return this.post<ApprovalResponse>(
             `/changes/${encodeURIComponent(changeId)}/reject`
         );
     }
