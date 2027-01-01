@@ -8,7 +8,7 @@ class TestingAgent(BaseAgent):
     bugs, test failures, and missing test coverage.
     """
 
-    def __init__(self, ollama_service=None):
+    def __init__(self, ollama_service=None, test_runner=None):
         super().__init__(
             agent_id="testing_agent",
             agent_name="Testing Agent",
@@ -45,6 +45,13 @@ Rules:
 """,
             ollama_service=ollama_service
         )
+        self.test_runner = test_runner
+
+    async def run_project_tests(self, paths=None, timeout_seconds: int = 180):
+        """Run the configured workspace test runner on explicit user request."""
+        if self.test_runner is None:
+            raise RuntimeError("Test execution has not been configured.")
+        return await self.test_runner.run_tests(paths, timeout_seconds)
 
     async def execute(self, task: str):
         if self.ollama_service is None:

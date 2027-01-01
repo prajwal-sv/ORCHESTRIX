@@ -54,6 +54,8 @@ def test_workflow_engine() -> None:
     ]
     assert max_concurrent == 1, "Stages must execute sequentially."
     assert len(report["completed_stages"]) == 3
+    assert report["duration_seconds"] is not None
+    assert all(stage["duration_ms"] is not None for stage in report["stages"])
     # Running again must not repeat completed stages
     asyncio.run(engine.execute_workflow(workflow, sequential_executor))
     assert len(execution_order) == 3, "Completed stages must not be repeated."
@@ -134,6 +136,20 @@ def test_output_parser() -> None:
     assert proposal_items[0].file_path == "app/calculator.py"
     assert proposal_items[0].validation_status == "valid"
 
+    fenced_json = parser.parse(
+        "error_resolver",
+        '```json\n{"file_path":"app.py","content":"ready = True","summary":"fix"}\n```',
+    )
+    assert len(fenced_json) == 1
+    assert fenced_json[0].output_type == OutputType.FILE_PROPOSAL
+    assert fenced_json[0].file_path == "app.py"
+    assert fenced_json[0].content == "ready = True"
+    explained_json = parser.parse(
+        "error_resolver",
+        'Proposed fix:\n```json\n{"file_path":"app.py","content":"ready = True"}\n```\nUse this change.',
+    )
+    assert explained_json[0].output_type == OutputType.FILE_PROPOSAL
+
     # 4. Missing file path in structured JSON
     missing_path_items = parser.parse(
         "backend_developer",
@@ -182,6 +198,29 @@ def test_output_parser() -> None:
     assert incomplete_items[0].warnings, "Expected warning for unclosed code fence."
 
     print("All OutputParser checks passed!")
+
+
+def test_noncritical_failure_skips_dependent_stages_but_runs_independent_stage():
+    engine = WorkflowEngine()
+    workflow = engine.create_workflow("task", AgentFactory().create_agents()[:3])
+    workflow.stages[1].critical = False
+    workflow.stages[2].depends_on = [workflow.stages[1].stage_id]
+    independent = WorkflowStage("independent", "project_manager", "summary")
+    workflow.stages.append(independent)
+    seen = []
+
+    async def executor(stage, _deps):
+        seen.append(stage.stage_id)
+        if stage.stage_id == workflow.stages[1].stage_id:
+            raise RuntimeError("optional stage failed")
+        return "ok"
+
+    report = asyncio.run(engine.execute_workflow(workflow, executor))
+    assert report["status"] == "failed"
+    assert workflow.stages[2].status == StageStatus.SKIPPED
+    assert independent.status == StageStatus.COMPLETED
+    assert workflow.stages[2].stage_id not in seen
+    assert independent.stage_id in seen
 
 
 if __name__ == "__main__":

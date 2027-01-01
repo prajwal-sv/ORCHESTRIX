@@ -1,6 +1,7 @@
 """Shared asynchronous client for the local Ollama API."""
 
 import asyncio
+import time
 from typing import Any
 
 import httpx
@@ -26,6 +27,10 @@ class OllamaResponseError(OllamaServiceError):
     """Raised when Ollama returns malformed or unexpected response data."""
 
 
+class OllamaCapacityError(OllamaServiceError):
+    """Raised when the bounded wait queue for the single model is full."""
+
+
 class OllamaService:
     """One reusable, serialized connection to the configured Ollama server.
 
@@ -36,6 +41,8 @@ class OllamaService:
     DEFAULT_MODEL = "qwen2.5-coder:3b"
     DEFAULT_BASE_URL = "http://localhost:11434"
     DEFAULT_TIMEOUT = 180.0
+    MAX_QUEUED_REQUESTS = 8
+    DEFAULT_MAX_OUTPUT_TOKENS = 2048
 
     def __init__(
         self,
@@ -43,14 +50,23 @@ class OllamaService:
         base_url: str = DEFAULT_BASE_URL,
         timeout: float = DEFAULT_TIMEOUT,
         http_client: httpx.AsyncClient | None = None,
+        max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS,
     ) -> None:
+        if not 1 <= max_output_tokens <= 8192:
+            raise ValueError("max_output_tokens must be between 1 and 8192.")
         self.model_name = model_name
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self.max_output_tokens = max_output_tokens
         self._owns_client = http_client is None
         self._client = http_client
         self._client_lock = asyncio.Lock()
         self._generation_lock = asyncio.Lock()
+        self._request_count = 0
+        self._request_failures = 0
+        self._total_latency_seconds = 0.0
+        self._max_latency_seconds = 0.0
+        self._queued_requests = 0
 
     @property
     def model(self) -> str:
@@ -102,51 +118,111 @@ class OllamaService:
         self,
         prompt: str,
         options: dict[str, Any],
+        response_format: str | dict[str, Any] | None = None,
+    ) -> str:
+        started = time.perf_counter()
+        failed = True
+        try:
+            result = await self._generate_response_with_options(prompt, options, response_format)
+            failed = False
+            return result
+        finally:
+            elapsed = time.perf_counter() - started
+            self._request_count += 1
+            self._request_failures += int(failed)
+            self._total_latency_seconds += elapsed
+            self._max_latency_seconds = max(self._max_latency_seconds, elapsed)
+
+    async def _generate_response_with_options(
+        self,
+        prompt: str,
+        options: dict[str, Any],
+        response_format: str | dict[str, Any] | None = None,
     ) -> str:
         """Send one prompt with request-specific Ollama generation options."""
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("Prompt cannot be empty.")
 
-        async with self._generation_lock:
-            await self.connect()
-            client = self._require_client()
-            try:
-                response = await client.post(
-                    f"{self.base_url}/api/chat",
-                    json={
+        queued = self._generation_lock.locked()
+        if queued and self._queued_requests >= self.MAX_QUEUED_REQUESTS:
+            raise OllamaCapacityError("Ollama request queue is full; retry shortly.")
+        if queued:
+            self._queued_requests += 1
+
+        try:
+            async with self._generation_lock:
+                await self.connect()
+                client = self._require_client()
+                try:
+                    payload: dict[str, Any] = {
                         "model": self.model_name,
                         "messages": [{"role": "user", "content": prompt}],
                         "stream": False,
-                        "options": {"temperature": 0.2, **options},
-                    },
-                )
-                response.raise_for_status()
-            except httpx.RequestError as error:
-                self._raise_request_error(error)
-            except httpx.HTTPStatusError as error:
-                raise OllamaAPIError(
-                    f"Ollama API returned HTTP {error.response.status_code}: "
-                    f"{error.response.text}"
-                ) from error
+                        "options": {
+                            "temperature": 0.2,
+                            "num_predict": self.max_output_tokens,
+                            **options,
+                        },
+                    }
+                    if response_format is not None:
+                        payload["format"] = response_format
+                    response = await client.post(
+                        f"{self.base_url}/api/chat",
+                        json=payload,
+                    )
+                    response.raise_for_status()
+                except httpx.RequestError as error:
+                    self._raise_request_error(error)
+                except httpx.HTTPStatusError as error:
+                    raise OllamaAPIError(
+                        f"Ollama API returned HTTP {error.response.status_code}: "
+                        f"{error.response.text}"
+                    ) from error
 
-            try:
-                data: Any = response.json()
-            except ValueError as error:
-                raise OllamaResponseError("Ollama returned invalid JSON.") from error
+                try:
+                    data: Any = response.json()
+                except ValueError as error:
+                    raise OllamaResponseError("Ollama returned invalid JSON.") from error
 
-            if not isinstance(data, dict):
-                raise OllamaResponseError("Ollama response must be a JSON object.")
-            message = data.get("message")
-            if not isinstance(message, dict):
-                raise OllamaResponseError(
-                    "Ollama response is missing a valid message."
-                )
-            content = message.get("content")
-            if not isinstance(content, str):
-                raise OllamaResponseError(
-                    "Ollama response is missing generated text."
-                )
-            return content.strip()
+                if not isinstance(data, dict):
+                    raise OllamaResponseError("Ollama response must be a JSON object.")
+                message = data.get("message")
+                if not isinstance(message, dict):
+                    raise OllamaResponseError(
+                        "Ollama response is missing a valid message."
+                    )
+                content = message.get("content")
+                if not isinstance(content, str):
+                    raise OllamaResponseError(
+                        "Ollama response is missing generated text."
+                    )
+                return content.strip()
+        finally:
+            if queued:
+                self._queued_requests -= 1
+
+    def get_metrics(self) -> dict[str, int | float]:
+        """Return aggregate timing counters without prompts or response content."""
+        return {
+            "requests": self._request_count,
+            "failures": self._request_failures,
+            "average_latency_ms": round(
+                self._total_latency_seconds * 1000 / self._request_count, 2
+            ) if self._request_count else 0.0,
+            "max_latency_ms": round(self._max_latency_seconds * 1000, 2),
+        }
+
+    async def generate_structured_response(
+        self,
+        prompt: str,
+        response_format: str | dict[str, Any] = "json",
+    ) -> str:
+        """Ask Ollama to constrain its response to the requested format."""
+        return await self.generate_response_with_options(
+            prompt,
+            options={"temperature": 0.1},
+            response_format=response_format,
+        )
 
     async def check_connection(self) -> bool:
         """Return whether the Ollama tags endpoint is reachable."""

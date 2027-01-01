@@ -5,6 +5,7 @@ import httpx
 
 from backend.models.ollama_service import (
     OllamaAPIError,
+    OllamaCapacityError,
     OllamaConnectionError,
     OllamaResponseError,
     OllamaService,
@@ -13,6 +14,13 @@ from backend.models.ollama_service import (
 
 
 class TestOllamaService(unittest.IsolatedAsyncioTestCase):
+    async def test_output_limit_is_configurable_and_bounded(self):
+        with self.assertRaises(ValueError):
+            OllamaService(max_output_tokens=0)
+        service = OllamaService(max_output_tokens=512)
+        self.assertEqual(service.max_output_tokens, 512)
+        await service.close()
+
     async def test_generation_returns_text_and_sends_expected_payload(self):
         requests = []
 
@@ -24,11 +32,13 @@ class TestOllamaService(unittest.IsolatedAsyncioTestCase):
         service = OllamaService(http_client=client)
         try:
             self.assertEqual(await service.generate_response("Say hello"), "hello")
+            self.assertEqual(service.get_metrics()["requests"], 1)
+            self.assertEqual(service.get_metrics()["failures"], 0)
             self.assertEqual(str(requests[0].url), "http://localhost:11434/api/chat")
             self.assertEqual(
                 requests[0].read().decode(),
                 '{"model":"qwen2.5-coder:3b","messages":[{"role":"user",'
-                '"content":"Say hello"}],"stream":false,"options":{"temperature":0.2}}',
+                '"content":"Say hello"}],"stream":false,"options":{"temperature":0.2,"num_predict":2048}}',
             )
         finally:
             await client.aclose()
@@ -52,6 +62,74 @@ class TestOllamaService(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(payload["options"]["num_predict"], 384)
             self.assertEqual(payload["options"]["temperature"], 0.2)
         finally:
+            await client.aclose()
+
+    async def test_structured_generation_requests_json_mode(self):
+        requests = []
+
+        async def handler(request):
+            requests.append(request)
+            return httpx.Response(200, json={"message": {"content": '{"ok":true}'}})
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        service = OllamaService(http_client=client)
+        try:
+            self.assertEqual(await service.generate_structured_response("Return JSON"), '{"ok":true}')
+            import json
+            payload = json.loads(requests[0].read())
+            self.assertEqual(payload["format"], "json")
+        finally:
+            await client.aclose()
+
+    async def test_generation_lock_serializes_requests_and_records_metrics(self):
+        active = 0
+        maximum_active = 0
+
+        async def handler(request):
+            nonlocal active, maximum_active
+            active += 1
+            maximum_active = max(maximum_active, active)
+            await asyncio.sleep(0.01)
+            active -= 1
+            return httpx.Response(200, json={"message": {"content": "ok"}})
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        service = OllamaService(http_client=client)
+        try:
+            results = await asyncio.gather(*[
+                service.generate_response(f"request {index}") for index in range(3)
+            ])
+            self.assertEqual(results, ["ok", "ok", "ok"])
+            self.assertEqual(maximum_active, 1)
+            self.assertEqual(service.get_metrics()["requests"], 3)
+        finally:
+            await client.aclose()
+
+    async def test_full_generation_queue_rejects_excess_request(self):
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def handler(request):
+            started.set()
+            await release.wait()
+            return httpx.Response(200, json={"message": {"content": "ok"}})
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        service = OllamaService(http_client=client)
+        service.MAX_QUEUED_REQUESTS = 0
+        first = asyncio.create_task(service.generate_response("first"))
+        try:
+            await started.wait()
+            with self.assertRaises(OllamaCapacityError):
+                await service.generate_response("second")
+            release.set()
+            await first
+            self.assertEqual(service.get_metrics()["requests"], 2)
+            self.assertEqual(service.get_metrics()["failures"], 1)
+        finally:
+            release.set()
+            if not first.done():
+                await first
             await client.aclose()
 
     async def test_empty_prompt_is_rejected(self):
@@ -81,6 +159,8 @@ class TestOllamaService(unittest.IsolatedAsyncioTestCase):
         try:
             with self.assertRaises(OllamaTimeoutError):
                 await service.generate_response("hello")
+            self.assertEqual(service.get_metrics()["requests"], 1)
+            self.assertEqual(service.get_metrics()["failures"], 1)
         finally:
             await client.aclose()
 

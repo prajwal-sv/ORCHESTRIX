@@ -47,16 +47,23 @@ class AgentFactory:
     Ollama service and registers them in an AgentRegistry.
     """
 
-    def __init__(self, ollama_service: Any = None) -> None:
+    def __init__(self, ollama_service: Any = None, test_runner: Any = None) -> None:
         self.ollama_service = ollama_service
+        self.test_runner = test_runner
 
     def create_agents(self) -> list[BaseAgent]:
         """Instantiate all specialized agents with the shared Ollama service."""
 
-        return [
-            agent_class(ollama_service=self.ollama_service)
-            for agent_class in AGENT_CLASSES
-        ]
+        agents = []
+        for agent_class in AGENT_CLASSES:
+            if agent_class is TestingAgent:
+                agents.append(agent_class(
+                    ollama_service=self.ollama_service,
+                    test_runner=self.test_runner,
+                ))
+            else:
+                agents.append(agent_class(ollama_service=self.ollama_service))
+        return agents
 
     def create_registry(
         self,

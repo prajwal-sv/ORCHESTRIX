@@ -39,6 +39,9 @@ class WorkflowStage:
     completed_at: Optional[datetime] = None
 
     def to_dict(self) -> dict[str, Any]:
+        duration_ms = None
+        if self.started_at is not None and self.completed_at is not None:
+            duration_ms = round((self.completed_at - self.started_at).total_seconds() * 1000, 2)
         return {
             "stage_id": self.stage_id,
             "agent_id": self.agent_id,
@@ -52,6 +55,7 @@ class WorkflowStage:
             "error": self.error,
             "started_at": self.started_at.isoformat() if self.started_at else None,
             "completed_at": self.completed_at.isoformat() if self.completed_at else None,
+            "duration_ms": duration_ms,
         }
 
 
@@ -73,6 +77,9 @@ class Workflow:
         skipped = [s.stage_id for s in self.stages if s.status == StageStatus.SKIPPED]
         cancelled = [s.stage_id for s in self.stages if s.status == StageStatus.CANCELLED]
 
+        duration_seconds = None
+        if self.started_at is not None and self.completed_at is not None:
+            duration_seconds = round((self.completed_at - self.started_at).total_seconds(), 3)
         return {
             "workflow_id": self.workflow_id,
             "request": self.request,
@@ -85,6 +92,7 @@ class Workflow:
             "stages": [stage.to_dict() for stage in self.stages],
             "started_at": self.started_at.isoformat() if self.started_at else None,
             "completed_at": self.completed_at.isoformat() if self.completed_at else None,
+            "duration_seconds": duration_seconds,
         }
 
 
@@ -242,6 +250,7 @@ class WorkflowEngine:
                     self._skip_remaining_pending(workflow)
                     workflow.status = "failed"
                     break
+                self._skip_blocked_stages(workflow)
             else:
                 if on_stage_complete is not None:
                     on_stage_complete(stage)
@@ -261,3 +270,23 @@ class WorkflowEngine:
         for stage in workflow.stages:
             if stage.status == StageStatus.PENDING:
                 stage.status = StageStatus.SKIPPED
+
+    @staticmethod
+    def _skip_blocked_stages(workflow: Workflow) -> None:
+        """Skip pending stages whose dependency can no longer complete."""
+        stage_map = {stage.stage_id: stage for stage in workflow.stages}
+        changed = True
+        while changed:
+            changed = False
+            for stage in workflow.stages:
+                if stage.status != StageStatus.PENDING:
+                    continue
+                if any(
+                    dep_id not in stage_map
+                    or stage_map[dep_id].status in {
+                        StageStatus.FAILED, StageStatus.SKIPPED, StageStatus.CANCELLED,
+                    }
+                    for dep_id in stage.depends_on
+                ):
+                    stage.status = StageStatus.SKIPPED
+                    changed = True

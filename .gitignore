@@ -27,6 +27,8 @@ env/
 .env
 .env.*
 !.env.example
+*.token
+*.secret
 
 # Test and coverage reports
 coverage/
@@ -59,6 +61,7 @@ temp/
 *.sqlite
 *.sqlite3
 *.db
+.orchestrix/
 
 # Ollama / model files
 *.gguf

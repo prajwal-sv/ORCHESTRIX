@@ -1,7 +1,9 @@
 
 import hashlib
+import json
 import os
 import tempfile
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -20,6 +22,10 @@ class WorkspaceManager:
     WorkspaceManager validates and applies approved changes.
     """
 
+    MAX_PROPOSALS = 100
+    MAX_PROPOSAL_STORAGE_BYTES = 24 * 1024 * 1024
+    MAX_STORAGE_FILE_BYTES = 64 * 1024 * 1024
+
     def __init__(self, workspace_root: str):
         self.workspace_root = Path(workspace_root).resolve()
         self.workspace_root.mkdir(parents=True, exist_ok=True)
@@ -29,6 +35,87 @@ class WorkspaceManager:
         )
 
         self._changes: dict[str, FileChange] = {}
+        self._storage_path = self.workspace_root / ".orchestrix" / "workspace_proposals.json"
+        self._validate_storage_location()
+        self._load_changes()
+
+    def _validate_storage_location(self) -> None:
+        storage_dir = self._storage_path.parent
+        if storage_dir.is_symlink() or self._storage_path.is_symlink():
+            raise PermissionError("Proposal storage cannot use symbolic links.")
+        try:
+            storage_dir.resolve().relative_to(self.workspace_root)
+        except ValueError as error:
+            raise PermissionError("Proposal storage must remain inside the workspace.") from error
+
+    def _load_changes(self) -> None:
+        try:
+            if self._storage_path.stat().st_size > self.MAX_STORAGE_FILE_BYTES:
+                return
+            payload = json.loads(self._storage_path.read_text(encoding="utf-8"))
+            if not isinstance(payload, dict) or not isinstance(payload.get("changes", []), list):
+                return
+            for item in payload.get("changes", [])[: self.MAX_PROPOSALS]:
+                try:
+                    change = FileChange(
+                        change_id=str(item["change_id"]),
+                        file_path=str(item["file_path"]),
+                        original_hash=item.get("original_hash"),
+                        proposed_content=str(item["proposed_content"]),
+                        status=FileStatus(item["status"]),
+                        description=str(item.get("description", "")),
+                        created_at=datetime.fromisoformat(item["created_at"]),
+                        updated_at=datetime.fromisoformat(item["updated_at"]),
+                        error=item.get("error"),
+                        history=list(item.get("history", [])),
+                    )
+                    self.validator.validate_change(change.file_path, change.proposed_content)
+                    self._changes[change.change_id] = change
+                except (KeyError, TypeError, ValueError, PermissionError):
+                    continue
+        except (OSError, json.JSONDecodeError, AttributeError):
+            return
+
+    def _save_changes(self) -> None:
+        self._validate_storage_location()
+        self._storage_path.parent.mkdir(parents=True, exist_ok=True)
+        if os.name != "nt":
+            os.chmod(self._storage_path.parent, 0o700)
+        payload = {
+            "version": 1,
+            "changes": [
+                {
+                    "change_id": c.change_id,
+                    "file_path": c.file_path,
+                    "original_hash": c.original_hash,
+                    "proposed_content": c.proposed_content,
+                    "status": c.status.value,
+                    "description": c.description,
+                    "created_at": c.created_at.isoformat(),
+                    "updated_at": c.updated_at.isoformat(),
+                    "error": c.error,
+                    "history": c.history,
+                }
+                for c in self._changes.values()
+            ],
+        }
+        serialized = json.dumps(payload, ensure_ascii=False, indent=2)
+        if len(serialized.encode("utf-8")) > self.MAX_STORAGE_FILE_BYTES:
+            raise ValueError("Proposal history exceeds the maximum storage file size.")
+        temp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=self._storage_path.parent,
+                delete=False, suffix=".tmp",
+            ) as temp_file:
+                temp_file.write(serialized)
+                temp_path = Path(temp_file.name)
+            os.replace(temp_path, self._storage_path)
+            if os.name != "nt":
+                os.chmod(self._storage_path, 0o600)
+        finally:
+            if temp_path is not None and temp_path.exists():
+                temp_path.unlink()
 
     @staticmethod
     def _hash_content(content: bytes) -> str:
@@ -77,6 +164,14 @@ class WorkspaceManager:
             proposed_content
         )
 
+        if len(self._changes) >= self.MAX_PROPOSALS:
+            raise ValueError("Proposal history is full; archive old workspace proposals first.")
+        current_storage_size = sum(
+            len(change.proposed_content.encode("utf-8")) for change in self._changes.values()
+        )
+        if current_storage_size + len(proposed_content.encode("utf-8")) > self.MAX_PROPOSAL_STORAGE_BYTES:
+            raise ValueError("Proposal storage reached its workspace size limit.")
+
         current = self.read_file(str(path))
 
         change = FileChange.create(
@@ -87,6 +182,7 @@ class WorkspaceManager:
         )
 
         self._changes[change.change_id] = change
+        self._save_changes()
 
         return change
 
@@ -103,6 +199,7 @@ class WorkspaceManager:
             raise ValueError("Change is not awaiting approval.")
 
         change.update_status(FileStatus.APPROVED)
+        self._save_changes()
 
         return change
 
@@ -113,6 +210,7 @@ class WorkspaceManager:
             raise ValueError("Change cannot be rejected in its current state.")
 
         change.update_status(FileStatus.REJECTED)
+        self._save_changes()
 
         return change
 
@@ -136,6 +234,7 @@ class WorkspaceManager:
 
             if current_hash != change.original_hash:
                 change.update_status(FileStatus.CONFLICT)
+                self._save_changes()
                 raise RuntimeError(
                     "File changed after the proposal was created. "
                     "Read it again and create a new proposal."
@@ -163,6 +262,7 @@ class WorkspaceManager:
                     temp_path.unlink()
 
             change.update_status(FileStatus.APPLIED)
+            self._save_changes()
 
             return change
 
@@ -174,6 +274,7 @@ class WorkspaceManager:
                 FileStatus.FAILED,
                 str(error)
             )
+            self._save_changes()
             raise
 
     def _get_change(self, change_id: str) -> FileChange:

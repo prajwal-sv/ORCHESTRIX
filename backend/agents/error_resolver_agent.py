@@ -49,6 +49,12 @@ Rules:
 
         prompt = self.build_prompt(task)
 
-        response = await self.ollama_service.generate_response(prompt)
+        if (
+            "one compact JSON object" in task
+            and hasattr(self.ollama_service, "generate_structured_response")
+        ):
+            response = await self.ollama_service.generate_structured_response(prompt)
+        else:
+            response = await self.ollama_service.generate_response(prompt)
 
         return response

@@ -94,6 +94,13 @@ class OutputParser:
                 return json_items
 
         matches = list(_CODE_BLOCK_PATTERN.finditer(text))
+        if len(matches) == 1:
+            match = matches[0]
+            language = match.group(1).strip().lower()
+            if language == "json":
+                json_items = self._try_parse_json(agent_id, match.group(2).strip())
+                if json_items is not None:
+                    return json_items
         if not matches:
             output_type = (
                 OutputType.REPORT

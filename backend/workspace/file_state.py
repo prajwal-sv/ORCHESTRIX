@@ -32,6 +32,7 @@ class FileChange:
         default_factory=lambda: datetime.now(timezone.utc)
     )
     error: Optional[str] = None
+    history: list[dict[str, str]] = field(default_factory=list)
 
     @classmethod
     def create(
@@ -57,3 +58,8 @@ class FileChange:
         self.status = status
         self.error = error
         self.updated_at = datetime.now(timezone.utc)
+        self.history.append({
+            "status": status.value,
+            "at": self.updated_at.isoformat(),
+            "error": error or "",
+        })

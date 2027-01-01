@@ -11,14 +11,21 @@ class ChangeValidator:
 
     BLOCKED_PARTS = {
         ".git",
+        ".orchestrix",
+        ".vscode-test",
+        ".venv",
+        "venv",
         "__pycache__",
-        "node_modules"
+        "node_modules",
     }
 
     BLOCKED_FILES = {
         ".env",
         ".env.local",
-        ".env.production"
+        ".env.production",
+        "id_rsa",
+        "id_ed25519",
+        "credentials.json",
     }
 
     def __init__(self, workspace_root: str):
@@ -28,7 +35,12 @@ class ChangeValidator:
         if not isinstance(file_path, str) or not file_path.strip():
             raise ValueError("File path cannot be empty.")
 
-        candidate = Path(file_path)
+        if "\x00" in file_path:
+            raise ValueError("File path contains an invalid null character.")
+
+        # Treat both separators consistently on Windows and POSIX so persisted
+        # proposals cannot become traversals when moved between platforms.
+        candidate = Path(file_path.replace("\\", "/"))
 
         if candidate.is_absolute():
             resolved = candidate.resolve()
@@ -42,10 +54,27 @@ class ChangeValidator:
                 "File access outside the workspace is not allowed."
             )
 
-        if any(part in self.BLOCKED_PARTS for part in resolved.parts):
+        if any(part.casefold() in self.BLOCKED_PARTS for part in resolved.parts):
             raise PermissionError("Access to this directory is blocked.")
 
-        if resolved.name.lower() in self.BLOCKED_FILES:
+        relative_parts = resolved.relative_to(self.workspace_root).parts
+        windows_devices = {"con", "prn", "aux", "nul"} | {
+            f"{prefix}{number}" for prefix in ("com", "lpt") for number in range(1, 10)
+        }
+        for part in relative_parts:
+            if ":" in part:
+                raise PermissionError("Alternate data stream paths are blocked.")
+            if part.endswith((" ", ".")):
+                raise ValueError("File path components cannot end with a space or period.")
+            if part.split(".", maxsplit=1)[0].casefold() in windows_devices:
+                raise PermissionError("Reserved device paths are blocked.")
+
+        filename = resolved.name.casefold()
+        if (
+            filename in self.BLOCKED_FILES
+            or filename.startswith(".env.")
+            or resolved.suffix.casefold() in {".pem", ".key", ".p12", ".pfx"}
+        ):
             raise PermissionError("Modification of this file is blocked.")
 
         if resolved.exists() and resolved.is_dir():
