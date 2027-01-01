@@ -239,3 +239,50 @@ Each major component should have a clear responsibility and communicate through 
 The project will be built incrementally, beginning with a reliable orchestrator and gradually introducing specialized agents.
 
 **The goal is not simply to create multiple AI assistants. The goal is to create one coordinated AI software development team.**
+## Current implementation status
+
+The backend currently has 16 registered specialist agents, one shared Ollama service, a sequential workflow engine with retries, FastAPI routes, workspace validation, approval-gated file proposals, and persistent project memory under `.orchestrix/` in the selected workspace. Proposal status and approval/application history also survive backend restarts.
+
+The repair endpoint (`POST /errors/resolve`) runs the Testing Agent, Error Finder, and Error Resolver in order. Set `run_tests` to `true` to execute the detected suite first and pass its real output to the agents. `GET /tests/framework` reports detection and `POST /tests/run` explicitly runs recognized test files using an argument list, without a shell, with a timeout and workspace path checks. After an approved proposal is applied, `POST /changes/{change_id}/retest` runs tests again. Failed reruns can generate a follow-up proposal; every proposal still needs approval. Repair proposals cannot change detected test files.
+
+The standard chat flow and VS Code extension are covered by automated tests. Live Ollama checks have verified the configured model, all 16 agents, a multi-agent workflow, and the test/repair cycle locally. The cached VS Code test host does not replace a check in the user's installed VS Code profile.
+
+### Local verification
+
+From the repository root in PowerShell:
+
+```powershell
+.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider
+.venv\Scripts\python.exe -m compileall -q backend
+```
+
+From `orchestrix/`:
+
+```powershell
+npm.cmd run compile
+npm.cmd run lint
+npm.cmd test
+npm.cmd run package
+```
+
+### Publishing readiness
+
+The extension package uses the placeholder publisher ID `orchestrix-local`. Replace it with a publisher account you control before Marketplace publication, then package and validate the resulting VSIX under that publisher. A personal access token with the required publishing scope is also needed for `vsce publish`. Do not publish using the placeholder identity.
+
+### Latest security and reliability work
+
+All backend API routes now accept requests only from loopback clients. Project memory redacts common credentials, proposal/memory storage rejects symlink escapes, and file paths reject traversal and Windows-specific alternate-stream/device forms. Resolver proposals cannot target test files; all file writes still require approval.
+
+Test execution is shell-free, restricted to detected test files, output-bounded, cancellable, and time-limited. Model output defaults to 2,048 tokens, with at most eight queued calls. Workflows admit up to four active requests. Aggregate latency counters are available at `GET /metrics`; they contain no prompt or response content.
+
+### Local API authentication and configuration
+
+The backend creates a random API bearer token on first startup outside the repository. On Windows the default file is `%LOCALAPPDATA%\ORCHESTRIX\auth.token`; on POSIX it is `$XDG_CONFIG_HOME/orchestrix/auth.token`. Set `ORCHESTRIX_AUTH_TOKEN_FILE` to choose a different path. The VS Code extension reads this token file automatically. If you change the backend token path, set the same path in VS Code's `orchestrix.authTokenFile` setting.
+
+All API routes, including health checks, require the bearer token and a loopback connection. Keep the token file private: another process running as the same OS user may be able to read it.
+
+Backend settings are centralized in `backend/config.py`. Copy `.env.example` to `.env` for development and set production values through the production environment. `.env` is ignored by Git; do not store the bearer token in it.
+
+The extension sidebar shows per-agent workflow state, a completion meter, and recent run summaries. Proposal cards include a text preview and status history; applying an approved proposal still asks for confirmation.
+
+Conversations and the six most recent completed workflow summaries are stored in VS Code workspace state and restored when the sidebar opens. Saved conversations can be selected or deleted. Stored workflow summaries include stage status, attempts, duration, and bounded error text; they omit prompts and agent output.

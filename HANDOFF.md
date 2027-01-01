@@ -1,88 +1,147 @@
-# ORCHESTRIX Handoff
+﻿# ORCHESTRIX Handoff
 
 Updated: 2027-01-01
 
-## Project
+## Project overview
 
-ORCHESTRIX is a local-first, multi-agent development assistant. A Python FastAPI backend coordinates specialist agents through a shared Ollama model. A VS Code extension provides a chat sidebar and calls the backend over HTTP.
+ORCHESTRIX is a local-first multi-agent coding assistant. A FastAPI backend runs 16 specialist agents through one shared Ollama model. The VS Code extension provides chat, workspace browsing, progress, and file proposal review.
 
-## Current repository state
+## Current verified state
 
-- Branch `main` is at `d2bde58` (`feat(extension): complete workflow and workspace interactions`).
-- Current uncommitted changes: `orchestrix/media/components/agentDetailsPanel.js` and 22 newly populated extension test files (`unit/`, `providers/`, `ui/`, `integration/`).
-- The latest work is committed: backend services and API, VS Code backend integration and sidebar UI, tests, project handoff/docs, and extension packaging metadata/license.
-- The extension package is configured as `orchestrix` version `0.0.1`, publisher `orchestrix-local`; this publisher is a local placeholder and must be changed to an owned Marketplace publisher before publishing.
-- `PROJECT_OVERVIEW.md` is still empty. `.env` exists locally and is ignored; do not expose or commit its contents.
+### Backend and workspace
 
-## Architecture and request flow
+- `backend/models/ollama_service.py` is the canonical shared Ollama client.
+- Project memory is stored per workspace at `.orchestrix/project_memory.json` and passed into agent context.
+- Workspace path and content validation rejects traversal, protected directories, and secret-like files.
+- Agent changes are stored as proposals. Approval is required before application, and proposal status/history persist across backend restarts in `.orchestrix/workspace_proposals.json`.
+- The sequential workflow engine passes dependency output, supports retries, and skips stages blocked by failed dependencies.
 
-1. The extension sidebar submits a message through `ChatService` and `BackendClient`.
-2. FastAPI routes in `backend/api/routes.py` handle `/chat`, `/health`, `/agents`, task status/create, workflow progress/cancel, and file-change list/approve/reject/apply requests.
-3. The chat route calls `Orchestrator.execute_request()`.
-4. `AgentSelector` uses keyword rules to choose active agents.
-5. `WorkflowEngine` executes selected agents sequentially using the shared Ollama service.
-6. `OutputParser` normalizes outputs; it does not write files or run commands.
-7. The backend returns agent results and a workflow report to the extension.
+### Test execution and repair
 
-Main areas:
+`backend/services/test_runner.py` detects pytest, unittest, and Node's built-in test runner. Execution uses a fixed argument list with `shell=False`, validates that selected paths are detected tests inside the workspace, applies a timeout, and returns stdout, stderr, and the exit code.
 
-- `backend/agents/`: 16 specialist agents based on `BaseAgent`.
-- `backend/core/`: registry, factory, selector, workflow engine, task/context managers, output parser, orchestrator.
-- `backend/api/`: FastAPI schemas, dependencies, and routes.
-- `backend/workspace/`: path/content validation and proposal/approval/rejection/apply state handling.
-- `orchestrix/src/`: extension entry point, providers, commands, API types, and backend-facing services.
-- `orchestrix/media/`: chat sidebar and workflow/agent/progress UI.
-- `tests/`: Python backend tests; `orchestrix/src/test/`: extension unit, integration, UI, and reliability tests.
+- `GET /tests/framework` detects the workspace test framework.
+- `POST /tests/run` explicitly runs tests. Request fields: optional `test_paths` and `timeout_seconds` (1–600; default 180).
+- `POST /errors/resolve` runs Testing Agent, Error Finder, and Error Resolver. Set `run_tests: true` to execute the baseline tests first; `test_paths` can narrow the run. Generated source proposals remain pending approval. The repair workflow rejects proposals that target test files.
+- Approve and apply a proposal through the existing `/changes/{change_id}/approve` and `/changes/{change_id}/apply` endpoints.
+- `POST /changes/{change_id}/retest` reruns tests only after the proposal is applied. It reports whether tests passed; if they fail, it may create another pending proposal. Every proposal still requires approval.
 
-## Recent repository progress
+The Error Resolver uses Ollama JSON mode for repair output. The parser also accepts valid JSON inside a fenced Markdown block. Agent output remains untrusted and passes workspace validation before it becomes a proposal.
 
-- `8c1def0 Prepare ORCHESTRIX extension packaging`: packaging ignore rules and extension license.
-- `5071af7 Build ORCHESTRIX sidebar experience`: webview panels, sidebar provider, commands, and extension wiring.
-- `c228e11 Add ORCHESTRIX backend and workspace services`: client and extension service layer.
-- Earlier commits in the current history added FastAPI API schemas/routes/startup, end-to-end chat wiring, and extension tests.
+### Live integration verification
 
-## Current uncommitted extension improvements
+- Ollama API reachable at `http://127.0.0.1:11434`; configured `qwen2.5-coder:3b` was listed.
+- All 16 agents returned real model responses using the shared service.
+- A four-agent request workflow completed with the real model.
+- Live timeout, connection recovery, and missing-model errors were observed.
+- In a disposable temporary project, a failing pytest test produced a source proposal. After explicit approval/application, the test rerun passed. The repository itself was not modified by that repair check.
 
-- `ConversationService` is wired into the sidebar and stores conversation content in VS Code workspace state; chat context includes recent turns.
-- Workflow progress has a backend snapshot endpoint and a polling UI. Cancellation now reaches the orchestrator, cancels the active agent task, and handles cancellation arriving just before workflow startup.
-- File changes can be reviewed in a VS Code diff, approved/rejected, and applied after explicit confirmation. Backend conflict and workspace validation remains in force.
-- Health details display backend versus Ollama availability and configured model; the extension refreshes health while the sidebar is visible.
-- Workspace tree and context commands are registered. File analysis asks before sending context, caps it at 12,000 characters, and workspace file paths are checked.
-- Setup and usage docs are updated in `orchestrix/README.md`.
-- `npm.cmd run compile`, `npm.cmd run lint`, and Python `compileall` passed after these changes. Automated test suites were not run.
+### VS Code extension
 
-## Known gaps and recommended next work
+- Extension version is `0.0.2`.
+- TypeScript compilation and ESLint pass.
+- Cached VS Code test host reports 43 passing tests.
+- The local VSIX was packaged at `orchestrix/orchestrix-0.0.2.vsix`.
 
-1. Review the duplicate Ollama clients at `backend/models/ollama_service.py` and `backend/services/ollama_service.py`; choose one canonical implementation and remove duplication safely.
-2. Agent selection is keyword-based. Workflow stages receive prior dependency output, but role-specific task briefs and durable artifacts between stages still need work.
-3. File proposals can now be listed, diff-reviewed, approved/rejected, and applied after explicit confirmation. Proposal state remains in memory and is lost when the backend restarts.
-4. Conversation history is persisted locally by the extension and sent as recent-turn context. Backend task history is still in memory; multi-window synchronization and conversation export/delete UI are not complete.
-5. The full testing/error-finder/error-resolver repair loop and durable project memory remain incomplete.
-6. Fill in `PROJECT_OVERVIEW.md` and keep root docs aligned with implemented behavior.
-7. Before publishing, replace the placeholder VS Code publisher and review the previously reported npm audit advisories.
+## Verification commands
 
-## Runtime and setup
-
-From the repository root, the handoff notes the backend can be started with:
+From the repository root in PowerShell:
 
 ```powershell
-python -m uvicorn backend.main:app --reload
+.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider
+.venv\Scripts\python.exe -m compileall -q backend tests
 ```
 
-The extension setting `orchestrix.backendUrl` defaults to `http://127.0.0.1:8000`. Ollama is expected at `http://localhost:11434` with `qwen2.5-coder:3b` available. Ollama and backend processes may need to be started again after a machine/session restart.
+From `orchestrix/`:
 
-Extension checks/build/package scripts are in `orchestrix/package.json` (`compile`, `lint`, `test`, `build`, `package`).
+```powershell
+npm.cmd run compile
+npm.cmd run lint
+npm.cmd test
+npm.cmd run package
+```
 
-## Verification record
+Latest result (Steps 65–67): Python **91 passed, 4 skipped**; Python compilation passed; extension compile and lint passed; VS Code test suite **48 passing**. Four skips cover platform-dependent checks unavailable in the current Windows environment.
 
-Verified on 2027-01-01:
-- `python -m pytest -q`: **17 passed** (`1.19s`).
-- `python -m compileall -q backend`: **passed** (exit code `0`).
-- `npm --prefix orchestrix test` (`tsc -p ./`, `eslint src`, `vscode-test`): **40 passing** (`421ms`) across all **29** extension test files (`extension`, `unit`, `providers`, `ui`, `reliability`, `integration`).
-- `ollama list` & `GET http://localhost:11434/api/tags`: confirmed `qwen2.5-coder:3b` is installed.
-- Live `uvicorn backend.main:app` probe: `GET /health` returned `200` (`registered_agents: 16`, `ollama_model: "qwen2.5-coder:3b"`) and `GET /agents` returned `200` (`16` agents).
-- Next roadmap steps: Step 47 (consolidate duplicate Ollama services), Step 48 (persistent memory), Step 49 (backend security), and Step 50 (automated error-resolution loop).
+## Publishing status
 
-## Next-agent instructions
+Do not publish yet. `orchestrix/package.json` still has the placeholder publisher ID `orchestrix-local`, and publishing credentials are not configured. The VSIX is a local artifact only.
 
-Start with the user's latest task. Read this handoff and `git status --short` before editing. The extension improvements in this note are currently uncommitted. Do not discard or overwrite them. Keep `.env` contents out of notes, logs, and commits.
+## Workspace notes
+
+The current implementation and earlier workspace changes are uncommitted. Preserve them; do not reset, clean, or overwrite unrelated edits. `.env` is local configuration and must not be copied into notes or committed.
+
+## Steps 58–60 update (2027-01-01)
+
+### Security audit
+
+- All API router endpoints require a loopback client; non-loopback calls receive HTTP 403. This keeps the local-first backend from being used as a remote workspace-write or test-execution service.
+- Workspace paths normalize both separator styles, stay inside the selected root, reject symlink escapes, NTFS alternate data streams, Windows reserved device names, protected directories, and secret-like paths.
+- Proposal APIs reject apply-before-approve with HTTP 409. Unknown IDs return not found; only approved proposals can be applied. Remote clients cannot reach approval/apply routes.
+- Resolver-proposed changes cannot target tests or assertions. Project memory treats project text as untrusted context and redacts common credential formats before persistence. On POSIX, memory/proposal storage uses directory mode 0700 and file mode 0600. On Windows, storage inherits the workspace ACL.
+- Added regression tests for traversal, symlinked storage, malicious proposal paths, prompt-injection framing, sensitive-memory redaction, remote API access, and proposal approval gates.
+
+### Performance and resource bounds
+
+- Model generations are serialized and allow at most eight waiting requests. Default output is capped at 2,048 tokens. `GET /metrics` returns request/failure counts and average/max model latency without storing prompt or response text.
+- Measured 16 live `qwen2.5-coder:3b` agent responses: median about **945 ms**, maximum about **8.75 s** (first request/model warm-up); all 16 succeeded.
+- Workflow admission is capped at four active workflows; per-agent timeout is capped at 600 seconds and retries at three. Proposal history is capped at 100 records and 24 MB of proposed content.
+- Test execution uses a shell-free child process, caps captured output, limits runtime to 600 seconds, runs only detected test files, and kills the process on timeout or cancellation. Only one test run per workspace is admitted at a time.
+- Memory context copies only the bounded sections needed for the prompt. A 250-file snapshot test verifies structure and context limits.
+
+### Reliability verification
+
+- Added a degraded-startup/clean-shutdown lifecycle test, cancellation cleanup for test subprocesses, backend restart proposal recovery checks, and API tests for runner, loopback access, metrics, and approval state.
+- Latest Python suite: **78 passed, 4 skipped**. Skips cover symlink/POSIX permission checks unavailable on Windows. Python compilation passed.
+- VS Code extension: compile and lint passed; cached VS Code suite **43 passing**. Command tests include shell wrappers, interpreter eval, separators, and Unicode line separators.
+- The test-runner service independently executed the full Python suite successfully: **78 passed, 4 skipped**.
+
+Publishing remains out of scope and must not be started until the placeholder publisher identity and credentials are replaced by the project owner.
+
+## Steps 61–63 update (2027-01-01)
+
+### Local API authentication
+
+- Backend startup creates or loads a random bearer token in the per-user config directory: `%LOCALAPPDATA%\ORCHESTRIX\auth.token` on Windows or `$XDG_CONFIG_HOME/orchestrix/auth.token` on POSIX. Set `ORCHESTRIX_AUTH_TOKEN_FILE` to choose another location outside the repository.
+- Every root and API route requires both a loopback client and `Authorization: Bearer <token>`. Missing and invalid tokens receive HTTP 401. Token values are not included in API errors or application logs.
+- The extension reads the token file when sending each request. `orchestrix.authTokenFile` can point to a non-default file and must match `ORCHESTRIX_AUTH_TOKEN_FILE` when configured.
+- `.gitignore` and `.vscodeignore` exclude token, secret, environment, PEM, and credential files. The local VSIX scan found none of these files.
+- The token is protected as a per-user secret. A process running as the same OS user can still read it; bearer authentication does not isolate same-account malware.
+
+### Configuration and verification
+
+- `backend/config.py` centralizes workspace, Ollama URL/model/timeout/output limit, context limit, log level, environment, and token-file validation. `ORCHESTRIX_ENV` supports `development` and `production`; environment variables and an ignored `.env` file provide separate deployment values. `.env.example` documents non-secret defaults.
+- Invalid URLs, embedded URL credentials, invalid model names, out-of-range limits, unknown log levels/environments, and token locations inside the repository are rejected during startup configuration loading.
+- Python suite: **90 passed, 4 skipped**; Python compilation passed.
+- VS Code compile and lint passed; suite: **43 passing**. A client test verifies the Authorization header is sent.
+- VSIX packaging passed. Archive inspection confirmed no environment, token, secret, PEM, or credential files are included and the token-file setting is present.
+- No commit or Marketplace publication was performed. The generated `orchestrix/orchestrix-0.0.2.vsix` is an ignored local artifact.
+
+## Step 64 update (2027-01-01)
+
+- Workflow UI now shows overall stage completion and each selected agent's current state, including distinct visual treatment for running, completed, and failed stages.
+- The webview keeps the last six completed, failed, or cancelled workflow summaries for the current UI session. Selecting one restores its stage report. Step 65 now persists these summaries across extension restarts.
+- File proposal cards expose a safe text preview and recent approval/application status history. Review diff remains available, approval remains separate from applying, and apply still requires the existing confirmation prompt.
+- Cancel is labelled as a workflow action and reports that cancellation was requested. Backend disconnect and recovery transitions now produce a one-time warning/recovery notification; routine polling still retries.
+- Verification: TypeScript compile, ESLint, and VS Code test suite passed (**44 passing**).
+
+## Steps 65–67 update (2027-01-01)
+
+**Status:** Step 65 is complete. Steps 66–67 have passed automated and installation checks, but live Ollama-backed acceptance remains blocked because Ollama is unavailable in this environment.
+
+### Persistent conversations and workflows
+
+- Conversations remain stored through VS Code `workspaceState`, which persists per VS Code workspace. Startup restores conversation IDs, ordered messages, timestamps, active conversation, and multiple saved conversations.
+- Stored data is schema-checked before loading. Invalid or unavailable reads fall back safely; persistence failures are caught and logged without printing conversation contents.
+- The sidebar has a confirmed Delete Chat action. The existing conversation selector continues to switch between saved conversations.
+- The last six terminal workflow records persist in workspace state and restore when the sidebar opens. Records include completion status, start/end timestamps, total and per-stage duration, agent statuses, attempts, and bounded errors. Prompts and agent output are excluded.
+- Tests cover restart restoration, ordering/timestamps/IDs, workflow metadata and retention, malformed data, and isolation between separate workspace-state stores.
+- Extension compile, lint, and full tests passed: **48 passing**.
+
+### Acceptance checks
+
+- Packaged the latest VSIX and installed it successfully into a newly created isolated VS Code profile. The normal user extension profile was not changed.
+- Started the backend with a fresh temporary workspace and token path: unauthenticated `/health` returned **401**; the generated token authenticated successfully; health reported **16 registered agents** and degraded Ollama status.
+- Full Python tests: **91 passed, 4 skipped**; Python compilation passed.
+- Ollama was unavailable during this acceptance run: the CLI was not on PATH and `127.0.0.1:11434` refused connections. Real model detection, all-agent generation through the installed extension, and live coding/repair workflows remain unverified until Ollama is running with the configured model.
+- The package installation check verified VSIX installability. A full interactive smoke test of the installed extension was not performed.
