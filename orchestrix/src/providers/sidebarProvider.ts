@@ -12,6 +12,7 @@ type IncomingWebviewMessage =
     | { type: 'ready' }
     | { type: 'userMessage'; text: string }
     | { type: 'openTask'; taskId: string }
+    | { type: 'copyCode'; text: string }
     | { type: 'cancelTask' }
     | { type: 'checkHealth' }
     | { type: 'refreshAgents' }
@@ -54,6 +55,8 @@ export function isValidIncomingMessage(raw: unknown): raw is IncomingWebviewMess
             return typeof msg.changeId === 'string';
         case 'userMessage':
             return typeof msg.text === 'string' && msg.text.trim().length > 0;
+        case 'copyCode':
+            return typeof msg.text === 'string' && msg.text.length <= 100000;
         case 'openTask':
             return typeof msg.taskId === 'string' &&
                 /^[a-zA-Z0-9_-]+$/.test(msg.taskId.trim());
@@ -108,6 +111,10 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
                         break;
                     case 'openTask':
                         await this.publishTaskDetails(rawMessage.taskId);
+                        break;
+                    case 'copyCode':
+                        await vscode.env.clipboard.writeText(rawMessage.text);
+                        await this.postMessage({ type: 'notice', text: 'Code copied to clipboard.' });
                         break;
                     case 'cancelTask':
                         this.handleCancelTask();

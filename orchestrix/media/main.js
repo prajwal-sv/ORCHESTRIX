@@ -98,7 +98,97 @@
         detailsPanel.show(agent, execution);
     }
 
-    // Safely render plain text and fenced code blocks without innerHTML.
+    function appendInlineMarkdown(container, text) {
+        const tokenPattern = /(\*\*([^*]+)\*\*|__([^_]+)__|`([^`]+)`)/g;
+        let lastIndex = 0;
+        let match;
+
+        while ((match = tokenPattern.exec(text)) !== null) {
+            if (match.index > lastIndex) {
+                container.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+            }
+            if (match[2] || match[3]) {
+                const bold = document.createElement('strong');
+                bold.textContent = match[2] || match[3];
+                container.appendChild(bold);
+            } else {
+                const inlineCode = document.createElement('code');
+                inlineCode.className = 'inline-code';
+                inlineCode.textContent = match[4];
+                container.appendChild(inlineCode);
+            }
+            lastIndex = tokenPattern.lastIndex;
+        }
+
+        if (lastIndex < text.length) {
+            container.appendChild(document.createTextNode(text.slice(lastIndex)));
+        }
+    }
+
+    function appendMarkdownBlocks(container, text) {
+        const lines = text.replace(/\r\n/g, '\n').split('\n');
+        let paragraph = [];
+        let list = null;
+        let listType = '';
+
+        function flushParagraph() {
+            if (!paragraph.length) return;
+            const block = document.createElement('p');
+            block.className = 'message-paragraph';
+            appendInlineMarkdown(block, paragraph.join(' '));
+            container.appendChild(block);
+            paragraph = [];
+        }
+
+        function closeList() {
+            list = null;
+            listType = '';
+        }
+
+        lines.forEach((line) => {
+            const headingMatch = line.match(/^\s{0,3}(#{1,3})\s+(.+?)\s*#*\s*$/);
+            const listMatch = line.match(/^\s*(?:([-*+])|(\d+)[.)])\s+(.+)$/);
+
+            if (!line.trim()) {
+                flushParagraph();
+                closeList();
+                return;
+            }
+
+            if (headingMatch) {
+                flushParagraph();
+                closeList();
+                const heading = document.createElement(`h${headingMatch[1].length + 1}`);
+                heading.className = 'message-heading';
+                appendInlineMarkdown(heading, headingMatch[2]);
+                container.appendChild(heading);
+                return;
+            }
+
+            if (listMatch) {
+                flushParagraph();
+                const nextType = listMatch[2] ? 'ol' : 'ul';
+                if (!list || listType !== nextType) {
+                    closeList();
+                    list = document.createElement(nextType);
+                    list.className = 'message-list';
+                    listType = nextType;
+                    container.appendChild(list);
+                }
+                const item = document.createElement('li');
+                appendInlineMarkdown(item, listMatch[3]);
+                list.appendChild(item);
+                return;
+            }
+
+            closeList();
+            paragraph.push(line.trim());
+        });
+
+        flushParagraph();
+    }
+
+    // Render common Markdown with DOM nodes so model output is never interpreted as HTML.
     function appendSafeBody(container, text) {
         const str = String(text || '');
         const fenceRegex = /```([a-zA-Z0-9_+-]*)\r?\n([\s\S]*?)```/g;
@@ -107,27 +197,42 @@
 
         while ((match = fenceRegex.exec(str)) !== null) {
             if (match.index > lastIndex) {
-                const textPart = document.createElement('div');
-                textPart.className = 'message-body';
-                textPart.textContent = str.slice(lastIndex, match.index);
-                container.appendChild(textPart);
+                appendMarkdownBlocks(container, str.slice(lastIndex, match.index));
             }
+
+            const card = document.createElement('div');
+            card.className = 'code-block-card';
+            const toolbar = document.createElement('div');
+            toolbar.className = 'code-block-toolbar';
+            const language = document.createElement('span');
+            language.className = 'code-language';
+            language.textContent = match[1] || 'Code';
+            const copy = document.createElement('button');
+            const codeText = match[2];
+            copy.type = 'button';
+            copy.className = 'code-copy-button';
+            copy.textContent = 'Copy code';
+            copy.setAttribute('aria-label', 'Copy code block');
+            copy.addEventListener('click', () => {
+                vscode.postMessage({ type: 'copyCode', text: codeText });
+                copy.textContent = 'Copied';
+                setTimeout(() => { copy.textContent = 'Copy code'; }, 1400);
+            });
+            toolbar.append(language, copy);
 
             const pre = document.createElement('pre');
             pre.className = 'code-block';
             const code = document.createElement('code');
             code.textContent = match[2];
             pre.appendChild(code);
-            container.appendChild(pre);
+            card.append(toolbar, pre);
+            container.appendChild(card);
 
             lastIndex = fenceRegex.lastIndex;
         }
 
         if (lastIndex < str.length) {
-            const tail = document.createElement('div');
-            tail.className = 'message-body';
-            tail.textContent = str.slice(lastIndex);
-            container.appendChild(tail);
+            appendMarkdownBlocks(container, str.slice(lastIndex));
         }
     }
 

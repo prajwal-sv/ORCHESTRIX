@@ -7,6 +7,8 @@ suite('Invalid webview messages', () => {
         assert.strictEqual(isValidIncomingMessage({ type: 'userMessage', text: { value: 'x' } }), false);
         assert.strictEqual(isValidIncomingMessage({ type: 'openTask', taskId: '../outside' }), false);
         assert.strictEqual(isValidIncomingMessage({ type: 'openTask', taskId: 'task-1' }), true);
+        assert.strictEqual(isValidIncomingMessage({ type: 'copyCode', text: 'print(1)' }), true);
+        assert.strictEqual(isValidIncomingMessage({ type: 'copyCode', text: 'x'.repeat(100001) }), false);
         assert.strictEqual(isValidIncomingMessage({ type: 'executeCommand', command: 'x' }), false);
     });
 });
