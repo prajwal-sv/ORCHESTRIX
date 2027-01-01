@@ -1,6 +1,6 @@
 # ORCHESTRIX Handoff
 
-Updated: 2026-12-30
+Updated: 2027-01-01
 
 ## Project
 
@@ -8,8 +8,8 @@ ORCHESTRIX is a local-first, multi-agent development assistant. A Python FastAPI
 
 ## Current repository state
 
-- Branch `main` is synced with `origin/main` at `8c1def0` (`Prepare ORCHESTRIX extension packaging`).
-- At the previous state review, the working tree was clean. The current uncommitted extension improvements are listed below.
+- Branch `main` is at `d2bde58` (`feat(extension): complete workflow and workspace interactions`).
+- Current uncommitted changes: `orchestrix/media/components/agentDetailsPanel.js` and 22 newly populated extension test files (`unit/`, `providers/`, `ui/`, `integration/`).
 - The latest work is committed: backend services and API, VS Code backend integration and sidebar UI, tests, project handoff/docs, and extension packaging metadata/license.
 - The extension package is configured as `orchestrix` version `0.0.1`, publisher `orchestrix-local`; this publisher is a local placeholder and must be changed to an owned Marketplace publisher before publishing.
 - `PROJECT_OVERVIEW.md` is still empty. `.env` exists locally and is ignored; do not expose or commit its contents.
@@ -75,7 +75,13 @@ Extension checks/build/package scripts are in `orchestrix/package.json` (`compil
 
 ## Verification record
 
-The previous handoff recorded successful checks on 2026-12-29: Python suite 17 passed; extension compile/lint passed; VS Code suite 38 passed; backend/Ollama health and packaging checks were performed. A successful model-backed chat after Ollama startup was not confirmed then. Current compile/lint/compileall checks passed; automated tests and live backend/model workflows have not been rerun after the latest changes.
+Verified on 2027-01-01:
+- `python -m pytest -q`: **17 passed** (`1.19s`).
+- `python -m compileall -q backend`: **passed** (exit code `0`).
+- `npm --prefix orchestrix test` (`tsc -p ./`, `eslint src`, `vscode-test`): **40 passing** (`421ms`) across all **29** extension test files (`extension`, `unit`, `providers`, `ui`, `reliability`, `integration`).
+- `ollama list` & `GET http://localhost:11434/api/tags`: confirmed `qwen2.5-coder:3b` is installed.
+- Live `uvicorn backend.main:app` probe: `GET /health` returned `200` (`registered_agents: 16`, `ollama_model: "qwen2.5-coder:3b"`) and `GET /agents` returned `200` (`16` agents).
+- Next roadmap steps: Step 47 (consolidate duplicate Ollama services), Step 48 (persistent memory), Step 49 (backend security), and Step 50 (automated error-resolution loop).
 
 ## Next-agent instructions
 
