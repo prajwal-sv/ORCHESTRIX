@@ -158,6 +158,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
         const visibilityListener = webviewView.onDidChangeVisibility(() => {
             if (webviewView.visible) {
                 void this.checkAndPublishHealth();
+                void this.publishConversation();
             }
         });
 
