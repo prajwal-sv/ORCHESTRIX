@@ -1,142 +1,191 @@
+"""Shared asynchronous client for the local Ollama API."""
 
 import asyncio
+from typing import Any
+
 import httpx
-from typing import Optional
+
+
+class OllamaServiceError(RuntimeError):
+    """Base exception for Ollama service failures."""
+
+
+class OllamaConnectionError(OllamaServiceError):
+    """Raised when the Ollama server cannot be reached."""
+
+
+class OllamaTimeoutError(OllamaServiceError):
+    """Raised when Ollama does not respond before the configured timeout."""
+
+
+class OllamaAPIError(OllamaServiceError):
+    """Raised when Ollama returns an unsuccessful HTTP response."""
+
+
+class OllamaResponseError(OllamaServiceError):
+    """Raised when Ollama returns malformed or unexpected response data."""
 
 
 class OllamaService:
-    """
-    Shared Ollama connection for all ORCHESTRIX agents.
+    """One reusable, serialized connection to the configured Ollama server.
 
-    Uses one local model and sequential request execution
-    to reduce hardware pressure.
+    The service creates and owns its HTTPX client by default. An injected
+    client remains caller-owned and is not closed by this service.
     """
+
+    DEFAULT_MODEL = "qwen2.5-coder:3b"
+    DEFAULT_BASE_URL = "http://localhost:11434"
+    DEFAULT_TIMEOUT = 180.0
 
     def __init__(
         self,
-        model_name: str = "qwen2.5-coder:3b",
-        base_url: str = "http://localhost:11434",
-        timeout: float = 180.0
-    ):
+        model_name: str = DEFAULT_MODEL,
+        base_url: str = DEFAULT_BASE_URL,
+        timeout: float = DEFAULT_TIMEOUT,
+        http_client: httpx.AsyncClient | None = None,
+    ) -> None:
         self.model_name = model_name
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self._owns_client = http_client is None
+        self._client = http_client
+        self._client_lock = asyncio.Lock()
+        self._generation_lock = asyncio.Lock()
 
-        self._lock = asyncio.Lock()
-        self._client: Optional[httpx.AsyncClient] = None
+    @property
+    def model(self) -> str:
+        """Compatibility alias used by API health reporting."""
+        return self.model_name
 
-    async def connect(self):
-        """Create the reusable HTTP client."""
+    @property
+    def api_url(self) -> str:
+        """Compatibility alias for callers that use the API URL name."""
+        return self.base_url
 
+    async def connect(self) -> None:
+        """Create the reusable HTTP client once, on first use."""
+        if self._client is not None:
+            return
+
+        async with self._client_lock:
+            if self._client is None:
+                self._client = httpx.AsyncClient(
+                    timeout=httpx.Timeout(self.timeout),
+                    trust_env=False,
+                )
+
+    def _require_client(self) -> httpx.AsyncClient:
         if self._client is None:
-            self._client = httpx.AsyncClient(
-                timeout=httpx.Timeout(self.timeout),
-                trust_env=False,
-            )
+            raise RuntimeError("Ollama HTTP client has not been initialized.")
+        return self._client
+
+    @staticmethod
+    def _raise_request_error(error: httpx.RequestError) -> None:
+        if isinstance(error, httpx.TimeoutException):
+            raise OllamaTimeoutError("Ollama request timed out.") from error
+        if isinstance(error, httpx.ConnectError):
+            raise OllamaConnectionError(
+                "Cannot connect to Ollama. Make sure Ollama is running."
+            ) from error
+        raise OllamaConnectionError(
+            f"Communication with Ollama failed: {error}"
+        ) from error
 
     async def generate_response(self, prompt: str) -> str:
-        """
-        Send a prompt to Ollama and return the model response.
-
-        Only one generation request runs at a time.
-        """
-
+        """Send one prompt to Ollama and return its generated text."""
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("Prompt cannot be empty.")
 
-        async with self._lock:
-
+        async with self._generation_lock:
             await self.connect()
-
+            client = self._require_client()
             try:
-                response = await self._client.post(
+                response = await client.post(
                     f"{self.base_url}/api/chat",
                     json={
                         "model": self.model_name,
-                        "messages": [
-                            {
-                                "role": "user",
-                                "content": prompt
-                            }
-                        ],
+                        "messages": [{"role": "user", "content": prompt}],
                         "stream": False,
-                        "options": {
-                            "temperature": 0.2
-                        }
-                    }
+                        "options": {"temperature": 0.2},
+                    },
                 )
-
                 response.raise_for_status()
-
-                data = response.json()
-
-                content = data.get("message", {}).get("content")
-
-                if not isinstance(content, str):
-                    raise RuntimeError(
-                        "Ollama returned an invalid response."
-                    )
-
-                return content.strip()
-
-            except httpx.ConnectError as error:
-                raise RuntimeError(
-                    "Cannot connect to Ollama. "
-                    "Make sure Ollama is running."
-                ) from error
-
-            except httpx.TimeoutException as error:
-                raise RuntimeError(
-                    "Ollama request timed out."
-                ) from error
-
-            except httpx.HTTPStatusError as error:
-                raise RuntimeError(
-                    f"Ollama API error: {error.response.text}"
-                ) from error
-
             except httpx.RequestError as error:
-                raise RuntimeError(
-                    f"Communication with Ollama failed: {error}"
+                self._raise_request_error(error)
+            except httpx.HTTPStatusError as error:
+                raise OllamaAPIError(
+                    f"Ollama API returned HTTP {error.response.status_code}: "
+                    f"{error.response.text}"
                 ) from error
+
+            try:
+                data: Any = response.json()
+            except ValueError as error:
+                raise OllamaResponseError("Ollama returned invalid JSON.") from error
+
+            if not isinstance(data, dict):
+                raise OllamaResponseError("Ollama response must be a JSON object.")
+            message = data.get("message")
+            if not isinstance(message, dict):
+                raise OllamaResponseError(
+                    "Ollama response is missing a valid message."
+                )
+            content = message.get("content")
+            if not isinstance(content, str):
+                raise OllamaResponseError(
+                    "Ollama response is missing generated text."
+                )
+            return content.strip()
 
     async def check_connection(self) -> bool:
-        """Check whether the local Ollama server is reachable."""
-
+        """Return whether the Ollama tags endpoint is reachable."""
         try:
             await self.connect()
-
-            response = await self._client.get(
+            response = await self._require_client().get(
                 f"{self.base_url}/api/tags"
             )
-
             response.raise_for_status()
             return True
-
-        except (httpx.HTTPError, RuntimeError):
+        except (httpx.HTTPError, OllamaServiceError):
             return False
 
     async def list_models(self) -> list[str]:
-        """Return the names of locally available Ollama models."""
-
+        """Return model names reported by Ollama's tags endpoint."""
         await self.connect()
+        try:
+            response = await self._require_client().get(
+                f"{self.base_url}/api/tags"
+            )
+            response.raise_for_status()
+        except httpx.RequestError as error:
+            self._raise_request_error(error)
+        except httpx.HTTPStatusError as error:
+            raise OllamaAPIError(
+                f"Ollama API returned HTTP {error.response.status_code}: "
+                f"{error.response.text}"
+            ) from error
 
-        response = await self._client.get(
-            f"{self.base_url}/api/tags"
-        )
+        try:
+            data: Any = response.json()
+        except ValueError as error:
+            raise OllamaResponseError("Ollama returned invalid JSON.") from error
+        if not isinstance(data, dict) or not isinstance(data.get("models"), list):
+            raise OllamaResponseError("Ollama model list has an invalid format.")
 
-        response.raise_for_status()
+        names: list[str] = []
+        for model in data["models"]:
+            if not isinstance(model, dict) or not isinstance(model.get("name"), str):
+                raise OllamaResponseError("Ollama model entry has an invalid format.")
+            names.append(model["name"])
+        return names
 
-        data = response.json()
-
-        return [
-            model["name"]
-            for model in data.get("models", [])
-        ]
-
-    async def close(self):
-        """Close the reusable HTTP connection."""
-
-        if self._client is not None:
-            await self._client.aclose()
+    async def close(self) -> None:
+        """Close the HTTPX client if this service created it."""
+        if self._owns_client and self._client is not None:
+            client = self._client
             self._client = None
+            await client.aclose()
+
+    async def aclose(self) -> None:
+        """Async-close alias for compatibility with common HTTPX naming."""
+        await self.close()
