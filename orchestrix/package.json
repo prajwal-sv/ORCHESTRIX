@@ -144,6 +144,11 @@
           "default": 300000,
           "minimum": 5000,
           "description": "Request timeout in milliseconds for multi-agent workflows."
+        },
+        "orchestrix.authTokenFile": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to the backend bearer-token file. Leave blank to use the per-user default location."
         }
       }
     }

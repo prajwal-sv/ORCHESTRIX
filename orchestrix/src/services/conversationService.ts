@@ -1,9 +1,9 @@
 
 import { randomUUID } from 'crypto';
 
-import { ChatResponse } from '../types/api';
+import { ChatResponse, WorkflowInfo } from '../types/api';
 import { ChatService } from './chatService';
-import { StorageService, StoredConversation, StoredConversationSummary } from './storageService';
+import { StorageService, StoredConversation, StoredConversationSummary, StoredWorkflowRun } from './storageService';
 
 export interface ConversationMessage {
     id: string;
@@ -12,6 +12,17 @@ export interface ConversationMessage {
     timestamp: string;
     taskId?: string | null;
     selectedAgents?: string[];
+}
+
+function getDurationMs(startedAt?: string | null, completedAt?: string | null): number | null {
+    if (!startedAt || !completedAt) {
+        return null;
+    }
+    const started = Date.parse(startedAt);
+    const completed = Date.parse(completedAt);
+    return Number.isFinite(started) && Number.isFinite(completed) && completed >= started
+        ? completed - started
+        : null;
 }
 
 export interface Conversation {
@@ -104,6 +115,37 @@ export class ConversationService {
             }));
     }
 
+    public getWorkflowHistory(): StoredWorkflowRun[] {
+        return this.storageService.getWorkflowHistory();
+    }
+
+    public async recordWorkflow(workflow: WorkflowInfo | null): Promise<void> {
+        if (!workflow || !workflow.workflow_id || !['completed', 'failed', 'cancelled'].includes(workflow.status)) {
+            return;
+        }
+        const run: StoredWorkflowRun = {
+            id: workflow.workflow_id,
+            startedAt: workflow.started_at ?? null,
+            completedAt: workflow.completed_at ?? null,
+            durationMs: getDurationMs(workflow.started_at, workflow.completed_at),
+            status: workflow.status,
+            stages: (workflow.stages ?? []).map((stage) => ({
+                agentId: stage.agent_id,
+                status: stage.status,
+                attempts: stage.attempts,
+                startedAt: stage.started_at,
+                completedAt: stage.completed_at,
+                durationMs: getDurationMs(stage.started_at, stage.completed_at),
+                error: stage.error ? stage.error.slice(0, 1000) : null
+            }))
+        };
+        try {
+            await this.storageService.saveWorkflowRun(run);
+        } catch {
+            console.warn('ORCHESTRIX could not persist workflow history.');
+        }
+    }
+
     public async sendMessage(
         text: string,
         conversationId?: string
@@ -149,7 +191,11 @@ export class ConversationService {
             conversation.updatedAt = new Date().toISOString();
 
             if (taskId) {
-                await this.storageService.addRecentTaskId(taskId);
+                try {
+                    await this.storageService.addRecentTaskId(taskId);
+                } catch {
+                    console.warn('ORCHESTRIX could not persist recent task history.');
+                }
             }
             await this.persistConversations();
 
@@ -180,13 +226,13 @@ export class ConversationService {
         return true;
     }
 
-    public deleteConversation(conversationId: string): boolean {
+    public async deleteConversation(conversationId: string): Promise<boolean> {
         const deleted = this.conversations.delete(conversationId);
         if (deleted) {
             if (this.activeConversationId === conversationId) {
                 this.activeConversationId = null;
             }
-            void this.persistConversations();
+            await this.persistConversations();
         }
         return deleted;
     }
@@ -202,6 +248,10 @@ export class ConversationService {
                 messageCount: conv.messages.length,
                 messages: conv.messages
             }));
-        await this.storageService.saveConversations(items, this.activeConversationId);
+        try {
+            await this.storageService.saveConversations(items, this.activeConversationId);
+        } catch {
+            console.warn('ORCHESTRIX could not persist conversation history.');
+        }
     }
 }

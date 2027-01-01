@@ -1,6 +1,9 @@
 
 import * as http from 'http';
 import * as https from 'https';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 
 import {
     AgentExecutionResult,
@@ -28,13 +31,16 @@ export type {
 export class BackendClient {
     private readonly baseUrl: string;
     private readonly timeoutMs: number;
+    private readonly tokenProvider?: () => string | undefined;
 
     constructor(
         baseUrl: string = 'http://127.0.0.1:8000',
-        timeoutMs: number = 120000
+        timeoutMs: number = 120000,
+        tokenProvider?: () => string | undefined
     ) {
         this.baseUrl = baseUrl.replace(/\/+$/, '');
         this.timeoutMs = timeoutMs;
+        this.tokenProvider = tokenProvider;
     }
 
     public getBaseUrl(): string {
@@ -65,6 +71,10 @@ export class BackendClient {
             const transport = url.protocol === 'https:' ? https : http;
 
             const headers: Record<string, string | number> = {};
+            const token = this.tokenProvider?.();
+            if (token) {
+                headers.Authorization = `Bearer ${token}`;
+            }
             if (payload !== undefined) {
                 headers['Content-Type'] = 'application/json';
                 headers['Content-Length'] = Buffer.byteLength(payload);

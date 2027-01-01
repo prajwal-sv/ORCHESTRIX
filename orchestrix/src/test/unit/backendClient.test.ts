@@ -9,7 +9,9 @@ suite('BackendClient Unit Tests', () => {
     });
 
     test('performs GET /health and POST /chat against mock server', async () => {
+        const seenAuthorization: Array<string | undefined> = [];
         const server = await startMockServer((req, res) => {
+            seenAuthorization.push(req.headers.authorization);
             if (req.url === '/health') {
                 sendJson(res, 200, {
                     application: 'ORCHESTRIX API',
@@ -40,7 +42,7 @@ suite('BackendClient Unit Tests', () => {
         });
 
         try {
-            const client = new BackendClient(server.url, 5000);
+            const client = new BackendClient(server.url, 5000, () => 'test-token-value');
             const health = await client.checkHealth();
             assert.strictEqual(health.status, 'running');
             assert.strictEqual(health.registered_agents, 16);
@@ -48,6 +50,10 @@ suite('BackendClient Unit Tests', () => {
             const chat = await client.sendMessage('Hi');
             assert.strictEqual(chat.execution_id, 'exec-1');
             assert.strictEqual(chat.final_output, 'Hello');
+            assert.deepStrictEqual(seenAuthorization, [
+                'Bearer test-token-value',
+                'Bearer test-token-value'
+            ]);
         } finally {
             await server.close();
         }

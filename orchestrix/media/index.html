@@ -33,6 +33,7 @@
         </button>
         <label class="sr-only" for="conversationSelect">Recent conversations</label>
         <select id="conversationSelect" aria-label="Recent conversations"><option value="">Recent chats</option></select>
+        <button id="deleteConversationBtn" type="button" class="tool-btn" title="Delete the selected conversation">Delete chat</button>
         <button id="changesBtn" type="button" class="tool-btn" title="Review proposed file changes">Changes</button>
     </nav>
 
@@ -45,6 +46,10 @@
     </section>
 
     <section id="workflowPanel" class="workflow-panel hidden" aria-live="polite" aria-label="Workflow progress"></section>
+    <details id="workflowHistory" class="workflow-history hidden">
+        <summary>Recent workflow runs</summary>
+        <div id="workflowHistoryItems" class="workflow-history-items"></div>
+    </details>
     <section id="changesPanel" class="changes-panel hidden" aria-label="Proposed file changes"></section>
 
     <section id="agentActivity" class="agent-activity hidden" aria-label="Available agents">
@@ -76,7 +81,7 @@
             <div id="keyboardHint" class="input-hint">Press Ctrl+Enter (Cmd+Enter on macOS) to send.</div>
             <div class="composer-actions">
                 <button id="sendBtn" type="submit" class="btn-primary">Send</button>
-                <button id="cancelBtn" type="button" class="btn-secondary" disabled>Cancel</button>
+                <button id="cancelBtn" type="button" class="btn-secondary" title="Request cancellation of the active workflow" aria-label="Cancel running workflow" disabled>Cancel run</button>
             </div>
         </form>
     </footer>

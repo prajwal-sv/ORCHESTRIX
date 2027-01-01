@@ -7,6 +7,7 @@ import { BackendClient } from '../services/backendClient';
 import { ChatService } from '../services/chatService';
 import { ConversationService } from '../services/conversationService';
 import { TaskService } from '../services/taskService';
+import { WorkflowInfo } from '../types/api';
 
 type IncomingWebviewMessage =
     | { type: 'ready' }
@@ -19,6 +20,7 @@ type IncomingWebviewMessage =
     | { type: 'clearConversation' }
     | { type: 'newConversation' }
     | { type: 'selectConversation'; conversationId: string }
+    | { type: 'deleteConversation'; conversationId: string }
     | { type: 'retryLastMessage' }
     | { type: 'showChanges' }
     | { type: 'reviewChange'; changeId: string }
@@ -47,6 +49,7 @@ export function isValidIncomingMessage(raw: unknown): raw is IncomingWebviewMess
         case 'showChanges':
             return true;
         case 'selectConversation':
+        case 'deleteConversation':
             return typeof msg.conversationId === 'string';
         case 'reviewChange':
         case 'approveChange':
@@ -70,6 +73,8 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
 
     private webviewView: vscode.WebviewView | undefined;
     private readonly disposables: vscode.Disposable[] = [];
+    private lastBackendConnected: boolean | undefined;
+    private currentWorkflowProgress: WorkflowInfo | null = null;
 
     constructor(
         private readonly extensionUri: vscode.Uri,
@@ -105,6 +110,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
                     case 'ready':
                         await this.checkAndPublishHealth();
                         await this.publishConversation();
+                        await this.publishWorkflowHistory();
                         break;
                     case 'userMessage':
                         await this.handleUserMessage(rawMessage.text);
@@ -133,6 +139,9 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
                         break;
                     case 'selectConversation':
                         await this.selectConversation(rawMessage.conversationId);
+                        break;
+                    case 'deleteConversation':
+                        await this.deleteConversation(rawMessage.conversationId);
                         break;
                     case 'retryLastMessage':
                         await this.retryLastMessage();
@@ -185,6 +194,10 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
     public async checkAndPublishHealth(): Promise<boolean> {
         try {
             const health = await this.backendClient.checkHealth();
+            if (this.lastBackendConnected === false) {
+                void vscode.window.showInformationMessage('ORCHESTRIX backend connection restored.');
+            }
+            this.lastBackendConnected = true;
             await this.postMessage({
                 type: 'health',
                 connected: true,
@@ -197,6 +210,10 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
             return true;
         } catch (error) {
             const text = error instanceof Error ? error.message : 'Backend unavailable.';
+            if (this.lastBackendConnected === true) {
+                void vscode.window.showWarningMessage('ORCHESTRIX lost its backend connection. It will retry automatically.');
+            }
+            this.lastBackendConnected = false;
             await this.postMessage({
                 type: 'health',
                 connected: false,
@@ -244,6 +261,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
             statusText: 'Selecting agents and executing workflow...',
             requestText: text
         });
+        this.currentWorkflowProgress = null;
 
         try {
             const conversationId = this.conversationService.getActiveConversation().id;
@@ -253,6 +271,8 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
                 void this.pollExecution(executionId);
             }
             const result = await request;
+            this.currentWorkflowProgress = result.workflow_report;
+            await this.conversationService.recordWorkflow(result.workflow_report);
 
             await this.postMessage({
                 type: 'taskState',
@@ -271,12 +291,33 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
                 taskId: result.parent_task_id ?? result.execution_id,
                 agentResults: result.agent_results,
                 workflow: result.workflow_report,
+                workflowHistory: this.toWorkflowReports(this.conversationService.getWorkflowHistory()),
                 conversation: this.conversationService.getConversation(conversationId),
                 conversations: this.conversationService.getRecentConversations()
             });
         } catch (error) {
             const message = error instanceof Error ? error.message : 'Failed to execute request.';
             const cancelled = message.toLowerCase().includes('cancelled');
+            if (cancelled && this.currentWorkflowProgress) {
+                const progress = this.currentWorkflowProgress;
+                const now = new Date().toISOString();
+                const cancelledStages = (progress.stages ?? [])
+                    .filter((stage) => stage.status === 'running' || stage.status === 'pending')
+                    .map((stage) => stage.agent_id);
+                const cancelledWorkflow: WorkflowInfo = {
+                    ...progress,
+                    status: 'cancelled',
+                    cancelled: true,
+                    completed_at: now,
+                    cancelled_stages: [...(progress.cancelled_stages ?? []), ...cancelledStages],
+                    stages: progress.stages?.map((stage) => stage.status === 'running' || stage.status === 'pending'
+                        ? { ...stage, status: 'cancelled', completed_at: now }
+                        : stage)
+                };
+                await this.conversationService.recordWorkflow(cancelledWorkflow);
+                await this.publishWorkflowHistory();
+            }
+            this.currentWorkflowProgress = null;
 
             await this.postMessage({
                 type: 'taskState',
@@ -309,9 +350,64 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
         }
     }
 
+    private async deleteConversation(id: string): Promise<void> {
+        const conversation = this.conversationService.getConversation(id);
+        if (!conversation) {
+            throw new Error('This conversation is no longer available. Refresh the list.');
+        }
+        const choice = await vscode.window.showWarningMessage(
+            `Delete conversation "${conversation.title}" and its saved messages?`,
+            { modal: true },
+            'Delete'
+        );
+        if (choice !== 'Delete') {
+            return;
+        }
+        await this.conversationService.deleteConversation(id);
+        await this.postMessage({
+            type: 'conversation',
+            conversation: this.conversationService.getActiveConversation(),
+            conversations: this.conversationService.getRecentConversations()
+        });
+        await this.postMessage({ type: 'notice', text: 'Conversation deleted.' });
+    }
+
     private async publishConversation(): Promise<void> {
         const conversation = this.conversationService.getActiveConversation();
         await this.postMessage({ type: 'conversation', conversation, conversations: this.conversationService.getRecentConversations() });
+    }
+
+    private async publishWorkflowHistory(): Promise<void> {
+        await this.postMessage({
+            type: 'workflowHistory',
+            workflows: this.toWorkflowReports(this.conversationService.getWorkflowHistory())
+        });
+    }
+
+    private toWorkflowReports(records: ReturnType<ConversationService['getWorkflowHistory']>): Array<Record<string, unknown>> {
+        return records.map((record) => ({
+            workflow_id: record.id,
+            request: '',
+            status: record.status,
+            cancelled: record.status === 'cancelled',
+            started_at: record.startedAt,
+            completed_at: record.completedAt,
+            duration_ms: record.durationMs,
+            stages: record.stages.map((stage, index) => ({
+                stage_id: `${record.id}-${index + 1}`,
+                agent_id: stage.agentId,
+                status: stage.status,
+                attempts: stage.attempts,
+                started_at: stage.startedAt,
+                completed_at: stage.completedAt,
+                duration_ms: stage.durationMs,
+                error: stage.error
+            })),
+            completed_stages: record.stages.filter((stage) => stage.status === 'completed').map((stage) => stage.agentId),
+            failed_stages: record.stages.filter((stage) => stage.status === 'failed').map((stage) => stage.agentId),
+            skipped_stages: record.stages.filter((stage) => stage.status === 'skipped').map((stage) => stage.agentId),
+            cancelled_stages: record.stages.filter((stage) => stage.status === 'cancelled').map((stage) => stage.agentId)
+        }));
     }
 
     private async retryLastMessage(): Promise<void> {
@@ -326,6 +422,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
         while (this.chatService.getActiveExecutionId() === executionId) {
             try {
                 const progress = await this.backendClient.getExecutionProgress(executionId);
+                this.currentWorkflowProgress = progress;
                 await this.postMessage({ type: 'workflow', workflow: progress });
                 const current = progress.current_agent_id
                     ? `Working with ${progress.current_agent_id}`
@@ -362,8 +459,26 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
         const path = await import('path');
         const targetPath = path.resolve(root, change.file_path);
         const relative = path.relative(root, targetPath);
-        if (relative.startsWith('..') || path.isAbsolute(relative)) {
+        if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
             throw new Error('The proposed path is outside the open workspace.');
+        }
+        let existingPath = targetPath;
+        while (!fs.existsSync(existingPath)) {
+            const parent = path.dirname(existingPath);
+            if (parent === existingPath) {
+                throw new Error('The proposed path has no valid workspace parent.');
+            }
+            existingPath = parent;
+        }
+        const canonicalRoot = fs.realpathSync(root);
+        const canonicalExistingPath = fs.realpathSync(existingPath);
+        const canonicalRelative = path.relative(canonicalRoot, canonicalExistingPath);
+        if (
+            canonicalRelative === '..' ||
+            canonicalRelative.startsWith(`..${path.sep}`) ||
+            path.isAbsolute(canonicalRelative)
+        ) {
+            throw new Error('The proposed path resolves outside the open workspace.');
         }
         const target = vscode.Uri.file(targetPath);
         let language = 'plaintext';
@@ -429,6 +544,12 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
                 type: 'taskState',
                 state: 'idle',
                 statusText: 'Ready'
+            });
+        } else {
+            void this.postMessage({
+                type: 'taskState',
+                state: 'running',
+                statusText: 'Cancellation requested. Waiting for the workflow to stop.'
             });
         }
     }

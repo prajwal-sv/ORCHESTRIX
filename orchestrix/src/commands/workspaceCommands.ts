@@ -134,7 +134,13 @@ export function registerWorkspaceCommands(
 
     registerOnce(context, 'orchestrix.openWorkspaceFile', async (uriArg?: unknown) => {
         if (uriArg instanceof vscode.Uri) {
-            await vscode.window.showTextDocument(uriArg);
+            try {
+                const details = deps.workspaceService.getFileDetails(uriArg.fsPath);
+                await vscode.window.showTextDocument(vscode.Uri.file(details.absolutePath));
+            } catch (error) {
+                const message = error instanceof Error ? error.message : 'Failed to open workspace file.';
+                void deps.notificationService.error(message);
+            }
         }
     });
 }

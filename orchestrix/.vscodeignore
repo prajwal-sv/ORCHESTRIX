@@ -12,3 +12,9 @@ vsc-extension-quickstart.md
 **/*.ts
 **/.vscode-test.*
 **/*.log
+**/.env
+**/.env.*
+**/*.token
+**/*.secret
+**/*.pem
+**/credentials.json

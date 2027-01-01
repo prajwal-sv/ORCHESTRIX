@@ -133,6 +133,7 @@ export interface FileChangeInfo {
     description: string;
     status: FileChangeStatus;
     proposed_content: string | null;
+    history?: Array<Record<string, string>>;
 }
 
 export interface ExecutionProgress extends WorkflowInfo {

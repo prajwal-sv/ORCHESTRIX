@@ -3,7 +3,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 
-const EXCLUDED_DIRS = new Set(['.git', 'node_modules', '__pycache__', '.venv', 'out', 'dist']);
+const EXCLUDED_DIRS = new Set([
+    '.git', '.orchestrix', '.vscode-test', 'node_modules', '__pycache__', '.venv', 'venv', 'out', 'dist'
+]);
 const MAX_CHILDREN_PER_DIR = 300;
 
 export class WorkspaceTreeItem extends vscode.TreeItem {
@@ -110,7 +112,7 @@ export class WorkspaceTreeViewProvider
         }
 
         const items = entries
-            .filter((entry) => !EXCLUDED_DIRS.has(entry.name))
+            .filter((entry) => !EXCLUDED_DIRS.has(entry.name.toLowerCase()))
             .slice(0, MAX_CHILDREN_PER_DIR)
             .map(
                 (entry) =>

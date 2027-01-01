@@ -11,7 +11,10 @@
     const clearBtn = document.getElementById('clearBtn');
     const changesBtn = document.getElementById('changesBtn');
     const conversationSelect = document.getElementById('conversationSelect');
+    const deleteConversationBtn = document.getElementById('deleteConversationBtn');
     const workflowPanel = document.getElementById('workflowPanel');
+    const workflowHistory = document.getElementById('workflowHistory');
+    const workflowHistoryItems = document.getElementById('workflowHistoryItems');
     const changesPanel = document.getElementById('changesPanel');
     const connBadge = document.getElementById('connBadge');
     const statusBar = document.getElementById('statusBar');
@@ -27,6 +30,32 @@
     let selectedAgentIds = [];
     const agentCatalog = new Map();
     const agentRuns = new Map();
+    const recentWorkflows = [];
+
+    function restoreWorkflowHistory(items) {
+        recentWorkflows.length = 0;
+        if (Array.isArray(items)) {
+            items.slice(0, 6).forEach((item) => {
+                if (item && typeof item === 'object' && Array.isArray(item.stages)) {
+                    recentWorkflows.push(item);
+                }
+            });
+        }
+        workflowHistoryItems.textContent = '';
+        recentWorkflows.forEach((item) => {
+            const entry = document.createElement('button');
+            entry.type = 'button';
+            entry.className = 'workflow-history-item';
+            const count = item.stages.length;
+            const done = Array.isArray(item.completed_stages) ? item.completed_stages.length : 0;
+            const date = new Date(item.completed_at || item.started_at || Date.now());
+            const elapsed = typeof item.duration_ms === 'number' ? ` · ${Math.round(item.duration_ms / 1000)}s` : '';
+            entry.textContent = `${item.status} · ${done}/${count} agents${elapsed} · ${Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString()}`;
+            entry.addEventListener('click', () => renderWorkflow(item, false));
+            workflowHistoryItems.appendChild(entry);
+        });
+        workflowHistory.classList.toggle('hidden', recentWorkflows.length === 0);
+    }
 
     const detailsPanel = window.OrchestrixAgentDetailsPanel.createAgentDetailsPanel(
         agentDetails,
@@ -295,19 +324,50 @@
         }
     }
 
-    function renderWorkflow(workflow) {
+    function renderWorkflow(workflow, record = true) {
         workflowPanel.textContent = '';
         if (!workflow || !Array.isArray(workflow.stages)) {
             workflowPanel.classList.add('hidden');
             return;
         }
+        if (record && ['completed', 'failed', 'cancelled'].includes(workflow.status)) {
+            const key = workflow.workflow_id || `${workflow.started_at || ''}:${workflow.status}`;
+            if (!recentWorkflows.some((item) => (item.workflow_id || `${item.started_at || ''}:${item.status}`) === key)) {
+                recentWorkflows.unshift(workflow);
+                recentWorkflows.splice(6);
+                workflowHistoryItems.textContent = '';
+                recentWorkflows.forEach((item) => {
+                    const entry = document.createElement('button');
+                    entry.type = 'button';
+                    entry.className = 'workflow-history-item';
+                    const count = Array.isArray(item.stages) ? item.stages.length : 0;
+                    const done = Array.isArray(item.completed_stages) ? item.completed_stages.length : 0;
+                    const elapsed = typeof item.duration_ms === 'number' ? ` · ${Math.round(item.duration_ms / 1000)}s` : '';
+                    entry.textContent = `${item.status} · ${done}/${count} agents${elapsed} · ${new Date(item.completed_at || item.started_at || Date.now()).toLocaleTimeString()}`;
+                    entry.addEventListener('click', () => renderWorkflow(item, false));
+                    workflowHistoryItems.appendChild(entry);
+                });
+                workflowHistory.classList.remove('hidden');
+            }
+        }
         workflowPanel.classList.remove('hidden');
         const heading = document.createElement('strong');
         heading.textContent = `Workflow · ${workflow.status}`;
         workflowPanel.appendChild(heading);
+        const progress = document.createElement('progress');
+        progress.max = Math.max(workflow.stages.length, 1);
+        progress.value = Array.isArray(workflow.completed_stages) ? workflow.completed_stages.length : 0;
+        progress.setAttribute('aria-label', `${progress.value} of ${workflow.stages.length} agents completed`);
+        workflowPanel.appendChild(progress);
+        const progressSummary = document.createElement('span');
+        progressSummary.className = 'workflow-progress-summary';
+        progressSummary.textContent = `${progress.value} of ${workflow.stages.length} agents completed`;
+        workflowPanel.appendChild(progressSummary);
         workflow.stages.forEach((stage) => {
             const row = document.createElement('div');
-            row.className = `workflow-stage status-${stage.status}`;
+            const stageStatus = String(stage.status || 'pending').replace(/[^a-z_]/gi, '').toLowerCase() || 'pending';
+            row.className = `workflow-stage status-${stageStatus}`;
+            row.setAttribute('aria-label', `${stage.agent_id || stage.stage_id}: ${stageStatus}`);
             row.textContent = `${stage.agent_id}: ${stage.status}${stage.error ? ` — ${stage.error}` : ''}`;
             workflowPanel.appendChild(row);
         });
@@ -328,9 +388,33 @@
         changes.forEach((change) => {
             const card = document.createElement('div');
             card.className = 'change-card';
+            if (typeof change.proposed_content === 'string') {
+                const preview = document.createElement('details');
+                preview.className = 'change-preview';
+                const summary = document.createElement('summary');
+                summary.textContent = 'Preview proposed content';
+                const pre = document.createElement('pre');
+                pre.textContent = change.proposed_content;
+                preview.append(summary, pre);
+                card.appendChild(preview);
+            }
+            if (Array.isArray(change.history) && change.history.length > 0) {
+                const history = document.createElement('details');
+                history.className = 'change-history';
+                const summary = document.createElement('summary');
+                summary.textContent = `Review history (${change.history.length})`;
+                history.appendChild(summary);
+                change.history.slice(-5).forEach((item) => {
+                    const line = document.createElement('div');
+                    line.textContent = [item.status, item.at, item.error].filter(Boolean).join(' · ');
+                    history.appendChild(line);
+                });
+                card.appendChild(history);
+            }
             const label = document.createElement('div');
             label.textContent = `${change.file_path} · ${change.status}`;
             card.appendChild(label);
+            card.insertBefore(label, card.firstChild);
             if (change.description) {
                 const description = document.createElement('div');
                 description.textContent = change.description;
@@ -346,10 +430,10 @@
             };
             addAction('Review diff', 'reviewChange');
             if (change.status === 'pending_approval') {
-                addAction('Approve', 'approveChange');
+                addAction('Approve proposal', 'approveChange');
                 addAction('Reject', 'rejectChange');
             }
-            if (change.status === 'approved') addAction('Apply', 'applyChange');
+            if (change.status === 'approved') addAction('Apply approved change', 'applyChange');
             changesPanel.appendChild(card);
         });
     }
@@ -399,6 +483,14 @@
         if (conversationSelect.value) vscode.postMessage({ type: 'selectConversation', conversationId: conversationSelect.value });
     });
 
+    deleteConversationBtn.addEventListener('click', () => {
+        if (conversationSelect.value) {
+            vscode.postMessage({ type: 'deleteConversation', conversationId: conversationSelect.value });
+        } else {
+            showError('Choose a saved conversation before deleting it.');
+        }
+    });
+
     changesBtn.addEventListener('click', () => vscode.postMessage({ type: 'showChanges' }));
 
     window.addEventListener('message', (event) => {
@@ -429,6 +521,9 @@
                 break;
 
             case 'response': {
+                if (Array.isArray(message.workflowHistory)) {
+                    restoreWorkflowHistory(message.workflowHistory);
+                }
                 if (Array.isArray(message.agentResults)) {
                     message.agentResults.forEach((result) => {
                         if (result && typeof result.agent_id === 'string') {
@@ -461,6 +556,10 @@
 
             case 'workflow':
                 renderWorkflow(message.workflow);
+                break;
+
+            case 'workflowHistory':
+                restoreWorkflowHistory(message.workflows);
                 break;
 
             case 'changes':

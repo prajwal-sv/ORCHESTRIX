@@ -18,7 +18,62 @@ export interface WorkspaceFileDetails {
     extension: string;
 }
 
-const EXCLUDED_DIRS = new Set(['.git', 'node_modules', '__pycache__', '.venv', 'out', 'dist']);
+const BLOCKED_PATH_PARTS = new Set([
+    '.git', '.orchestrix', '.vscode-test', '.venv', 'venv', 'node_modules', '__pycache__'
+]);
+
+export function resolveWorkspaceFile(
+    workspaceRoot: string,
+    filePath: string
+): WorkspaceFileDetails {
+    const rootPath = fs.realpathSync(path.resolve(workspaceRoot));
+    const requestedPath = path.isAbsolute(filePath)
+        ? path.resolve(filePath)
+        : path.resolve(rootPath, filePath);
+    const requestedRelative = path.relative(rootPath, requestedPath);
+    if (requestedRelative === '..' || requestedRelative.startsWith(`..${path.sep}`) || path.isAbsolute(requestedRelative)) {
+        throw new Error('Selected file is outside the current workspace.');
+    }
+
+    const requestedParts = requestedRelative.split(/[\\/]/).map((part) => part.toLowerCase());
+    const requestedName = path.basename(requestedPath).toLowerCase();
+    if (
+        requestedParts.some((part) => BLOCKED_PATH_PARTS.has(part)) ||
+        requestedName === '.env' || requestedName.startsWith('.env.') ||
+        ['.pem', '.key', '.p12', '.pfx'].includes(path.extname(requestedName))
+    ) {
+        throw new Error('This workspace file is protected from extension access.');
+    }
+    if (!fs.existsSync(requestedPath)) {
+        throw new Error(`File does not exist: ${filePath}`);
+    }
+
+    const absolutePath = fs.realpathSync(requestedPath);
+    const relativePath = path.relative(rootPath, absolutePath);
+    if (relativePath === '..' || relativePath.startsWith(`..${path.sep}`) || path.isAbsolute(relativePath)) {
+        throw new Error('Selected file resolves outside the current workspace.');
+    }
+    const canonicalParts = relativePath.split(/[\\/]/).map((part) => part.toLowerCase());
+    const canonicalName = path.basename(absolutePath).toLowerCase();
+    if (
+        canonicalParts.some((part) => BLOCKED_PATH_PARTS.has(part)) ||
+        canonicalName === '.env' || canonicalName.startsWith('.env.') ||
+        ['.pem', '.key', '.p12', '.pfx'].includes(path.extname(canonicalName))
+    ) {
+        throw new Error('This workspace file is protected from extension access.');
+    }
+
+    const stat = fs.statSync(absolutePath);
+    if (!stat.isFile()) {
+        throw new Error(`Path is not a file: ${filePath}`);
+    }
+    return {
+        relativePath,
+        absolutePath,
+        sizeBytes: stat.size,
+        extension: path.extname(absolutePath).toLowerCase()
+    };
+}
 
 export class WorkspaceService {
     private cachedInfo: WorkspaceInfo | null = null;
@@ -79,31 +134,7 @@ export class WorkspaceService {
     }
 
     public getFileDetails(filePath: string): WorkspaceFileDetails {
-        const rootPath = this.getWorkspaceFolderPath();
-        const absolutePath = path.isAbsolute(filePath)
-            ? path.resolve(filePath)
-            : path.resolve(rootPath, filePath);
-
-        const relativePath = path.relative(rootPath, absolutePath);
-        if (relativePath.startsWith('..') || path.isAbsolute(relativePath)) {
-            throw new Error('Selected file is outside the current workspace.');
-        }
-
-        if (!fs.existsSync(absolutePath)) {
-            throw new Error(`File does not exist: ${filePath}`);
-        }
-
-        const stat = fs.statSync(absolutePath);
-        if (!stat.isFile()) {
-            throw new Error(`Path is not a file: ${filePath}`);
-        }
-
-        return {
-            relativePath,
-            absolutePath,
-            sizeBytes: stat.size,
-            extension: path.extname(absolutePath).toLowerCase()
-        };
+        return resolveWorkspaceFile(this.getWorkspaceFolderPath(), filePath);
     }
 
     public refresh(): WorkspaceInfo {
@@ -132,7 +163,8 @@ export class WorkspaceService {
                     return;
                 }
 
-                if (EXCLUDED_DIRS.has(entry.name)) {
+                if (BLOCKED_PATH_PARTS.has(entry.name.toLowerCase()) ||
+                    ['out', 'dist'].includes(entry.name.toLowerCase())) {
                     continue;
                 }
 

@@ -38,4 +38,20 @@ suite('Chat Interface UI Tests', () => {
         assert.ok(styles.includes('.code-copy-button'));
         assert.ok(!/\.innerHTML\s*=/.test(code));
     });
+
+    test('shows workflow progress and recent run history with file proposal previews', () => {
+        const htmlPath = path.resolve(__dirname, '../../../media/index.html');
+        const mainPath = path.resolve(__dirname, '../../../media/main.js');
+        const stylesPath = path.resolve(__dirname, '../../../media/styles.css');
+        const html = fs.readFileSync(htmlPath, 'utf8');
+        const code = fs.readFileSync(mainPath, 'utf8');
+        const styles = fs.readFileSync(stylesPath, 'utf8');
+
+        assert.ok(html.includes('id="workflowHistory"'));
+        assert.ok(code.includes('completed_stages'));
+        assert.ok(code.includes('recentWorkflows.splice(6)'));
+        assert.ok(code.includes('Preview proposed content'));
+        assert.ok(code.includes('Approve proposal'));
+        assert.ok(styles.includes('.workflow-history-item'));
+    });
 });

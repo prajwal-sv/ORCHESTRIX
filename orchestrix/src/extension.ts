@@ -1,5 +1,8 @@
 
 import * as vscode from 'vscode';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 
 import { CommandManager } from './commands/commandManager';
 import { SidebarProvider } from './providers/sidebarProvider';
@@ -25,8 +28,20 @@ export function activate(context: vscode.ExtensionContext): void {
         const config = vscode.workspace.getConfiguration('orchestrix');
         const backendUrl = config.get<string>('backendUrl', 'http://127.0.0.1:8000');
         const requestTimeoutMs = config.get<number>('requestTimeoutMs', 300000);
+        const configuredTokenPath = config.get<string>('authTokenFile', '').trim();
+        const tokenPath = configuredTokenPath || process.env.ORCHESTRIX_AUTH_TOKEN_FILE || (
+            process.platform === 'win32'
+                ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'ORCHESTRIX', 'auth.token')
+                : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'orchestrix', 'auth.token')
+        );
 
-        const backendClient = new BackendClient(backendUrl, requestTimeoutMs);
+        const backendClient = new BackendClient(backendUrl, requestTimeoutMs, () => {
+            try {
+                return fs.readFileSync(tokenPath, 'utf8').trim();
+            } catch {
+                return undefined;
+            }
+        });
         const taskService = new TaskService(backendClient);
         const agentService = new AgentService(backendClient);
         const chatService = new ChatService(backendClient);
