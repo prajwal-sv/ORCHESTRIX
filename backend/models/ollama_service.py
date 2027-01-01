@@ -93,6 +93,17 @@ class OllamaService:
 
     async def generate_response(self, prompt: str) -> str:
         """Send one prompt to Ollama and return its generated text."""
+        return await self.generate_response_with_options(
+            prompt,
+            options={"temperature": 0.2},
+        )
+
+    async def generate_response_with_options(
+        self,
+        prompt: str,
+        options: dict[str, Any],
+    ) -> str:
+        """Send one prompt with request-specific Ollama generation options."""
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("Prompt cannot be empty.")
 
@@ -106,7 +117,7 @@ class OllamaService:
                         "model": self.model_name,
                         "messages": [{"role": "user", "content": prompt}],
                         "stream": False,
-                        "options": {"temperature": 0.2},
+                        "options": {"temperature": 0.2, **options},
                     },
                 )
                 response.raise_for_status()

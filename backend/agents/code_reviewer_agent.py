@@ -1,4 +1,6 @@
 
+import re
+
 from backend.agents.base_agent import BaseAgent
 
 
@@ -61,8 +63,33 @@ Report format:
                 "Ollama service has not been configured."
             )
 
-        prompt = self.build_prompt(task)
+        is_file_analysis = re.search(
+            r"\b(?:analyze|analyse|review|inspect)\s+this\s+"
+            r"(?:file|selection)\s*\(",
+            task,
+            re.IGNORECASE,
+        ) is not None
+        review_task = task
+        if is_file_analysis:
+            review_task += (
+                "\n\nKeep this file review concise: report at most five actionable "
+                "findings, skip generic requirements or design advice, and keep the "
+                "complete response under 300 words. If no issue is found, say so briefly."
+            )
 
-        response = await self.ollama_service.generate_response(prompt)
+        prompt = self.build_prompt(review_task)
+
+        generate_with_options = getattr(
+            self.ollama_service,
+            "generate_response_with_options",
+            None,
+        )
+        if is_file_analysis and callable(generate_with_options):
+            response = await generate_with_options(
+                prompt,
+                options={"num_predict": 384},
+            )
+        else:
+            response = await self.ollama_service.generate_response(prompt)
 
         return response

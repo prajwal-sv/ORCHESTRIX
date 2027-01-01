@@ -33,6 +33,27 @@ class TestOllamaService(unittest.IsolatedAsyncioTestCase):
         finally:
             await client.aclose()
 
+    async def test_request_specific_generation_options_are_forwarded(self):
+        requests = []
+
+        async def handler(request):
+            requests.append(request)
+            return httpx.Response(200, json={"message": {"content": "review"}})
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        service = OllamaService(http_client=client)
+        try:
+            await service.generate_response_with_options(
+                "Review this file",
+                options={"num_predict": 384},
+            )
+            import json
+            payload = json.loads(requests[0].read())
+            self.assertEqual(payload["options"]["num_predict"], 384)
+            self.assertEqual(payload["options"]["temperature"], 0.2)
+        finally:
+            await client.aclose()
+
     async def test_empty_prompt_is_rejected(self):
         service = OllamaService(http_client=httpx.AsyncClient())
         with self.assertRaises(ValueError):
