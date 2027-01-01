@@ -81,6 +81,17 @@ def test_agent_selector() -> None:
         f"Expected selective agent list, got all {len(multi_ids)} agents."
     )
 
+    # 9. File analysis uses one file-appropriate agent, without substring false positives.
+    file_analysis_ids = _selected_ids(
+        selector,
+        "Analyze this file (backend\\main.py): ```python\n"
+        "logger.warning('continuing in degraded mode')\n"
+        "logger.info('Registered specialist agents')\n```",
+    )
+    assert file_analysis_ids == ["code_reviewer"], (
+        f"Expected a single code reviewer for Python file analysis, got {file_analysis_ids}"
+    )
+
     print("All AgentSelector checks passed!")
     print(f"Sample multi-agent selection: {multi_ids}")
 

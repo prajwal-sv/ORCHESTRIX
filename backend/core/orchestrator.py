@@ -256,6 +256,13 @@ class Orchestrator:
                 )
                 success = False
 
+            stage_errors = [
+                f"{stage.get('agent_id', 'Agent')}: {stage['error']}"
+                for stage in workflow_report.get("stages", [])
+                if stage.get("status") == "failed" and stage.get("error")
+            ]
+            workflow_error = "; ".join(stage_errors) or None
+
             completed_at = datetime.now(timezone.utc)
 
             return {
@@ -268,6 +275,7 @@ class Orchestrator:
                 "parsed_outputs": parsed_outputs,
                 "workflow_report": workflow_report,
                 "final_output": final_output,
+                "error": workflow_error,
                 "started_at": started_at.isoformat(),
                 "completed_at": completed_at.isoformat(),
             }

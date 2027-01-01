@@ -1,4 +1,7 @@
 
+import re
+from pathlib import PurePosixPath
+
 from backend.agents.base_agent import BaseAgent
 from backend.core.agent_registry import AgentRegistry
 
@@ -93,6 +96,21 @@ ROLE_KEYWORDS: dict[str, tuple[str, ...]] = {
 
 DEFAULT_FALLBACK_AGENT_ID = "project_manager"
 
+FILE_ANALYSIS_PATTERN = re.compile(
+    r"\b(?:analyze|analyse|review|inspect)\s+this\s+"
+    r"(?:file|selection)\s*\((?P<path>[^)]+)\)",
+    re.IGNORECASE,
+)
+
+FILE_ANALYSIS_AGENT_BY_EXTENSION = {
+    ".md": "documentation_specialist",
+    ".rst": "documentation_specialist",
+    ".html": "frontend_developer",
+    ".css": "frontend_developer",
+    ".scss": "frontend_developer",
+    ".sql": "database_engineer",
+}
+
 
 class AgentSelector:
     """
@@ -111,6 +129,22 @@ class AgentSelector:
 
         if not isinstance(task, str) or not task.strip():
             raise ValueError("Task description cannot be empty.")
+
+        # File-analysis commands should use one relevant reviewer. Do not let
+        # words inside source code (for example, "continuing" containing "ui")
+        # trigger unrelated roles or create a slow multi-agent workflow.
+        file_analysis = FILE_ANALYSIS_PATTERN.search(task)
+        if file_analysis:
+            file_path = file_analysis.group("path").strip().replace("\\", "/")
+            extension = PurePosixPath(file_path).suffix.lower()
+            agent_id = FILE_ANALYSIS_AGENT_BY_EXTENSION.get(
+                extension,
+                "code_reviewer",
+            )
+            agent = self.registry.get_agent(agent_id)
+            if agent is not None and agent.is_active:
+                return [agent]
+            return []
 
         normalized_task = task.strip().lower()
         selected_ids: set[str] = set()
