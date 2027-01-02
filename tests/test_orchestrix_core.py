@@ -97,7 +97,7 @@ class TestORCHESTRIXCore(unittest.TestCase):
 
     def test_path_validation(self):
         result = self.validator.validate_path("example.py")
-        self.assertEqual(result, self.root / "example.py")
+        self.assertEqual(result, self.root.resolve() / "example.py")
 
     def test_block_external_path(self):
         with self.assertRaises(PermissionError):
